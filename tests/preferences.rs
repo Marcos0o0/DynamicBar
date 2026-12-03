@@ -1,0 +1,299 @@
+use dynamicbar_native_preview::{
+    preferences::{CompactSize, Preferences, fullscreen_covers},
+    state::Bounds,
+};
+use std::{fs, path::PathBuf};
+
+fn fixture() -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "dynamicbar-preferences-{}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ))
+}
+
+#[test]
+fn preferences_round_trip_all_combinations_and_keep_profiles_separate() {
+    let root = fixture();
+    let live = root.join("profile");
+    let demo = root.join("demo");
+    assert_eq!(Preferences::load(&live).unwrap(), Preferences::default());
+    assert!(!live.exists());
+    for size in [CompactSize::Small, CompactSize::Medium, CompactSize::Large] {
+        for flags in 0..32 {
+            let value = Preferences {
+                volume_wheel: flags & 1 != 0,
+                glow_motion: flags & 2 != 0,
+                hide_fullscreen: flags & 4 != 0,
+                concentration: flags & 8 != 0,
+                compact_size: size,
+                hover_preview: flags & 16 == 0,
+                ..Preferences::default()
+            };
+            value.save(&live).unwrap();
+            assert_eq!(Preferences::load(&live).unwrap(), value);
+            assert_eq!(Preferences::load(&demo).unwrap(), Preferences::default());
+        }
+    }
+    assert_eq!(root.parent().unwrap(), std::env::temp_dir());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bad_preferences_are_reported_without_overwriting_the_file() {
+    let root = fixture();
+    fs::create_dir_all(&root).unwrap();
+    for data in [
+        b"broken".as_slice(),
+        b"DBPREFS1\x80",
+        b"DBPREFS1\x30",
+        b"DBPREFS1\x01trailing",
+    ] {
+        fs::write(root.join("preferences.db"), data).unwrap();
+        assert!(Preferences::load(&root).is_err());
+        assert_eq!(fs::read(root.join("preferences.db")).unwrap(), data);
+    }
+    assert_eq!(root.parent().unwrap(), std::env::temp_dir());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn existing_preferences_keep_medium_size_without_enabling_concentration() {
+    let root = fixture();
+    fs::create_dir_all(&root).unwrap();
+    for flags in 0..8 {
+        let mut bytes = b"DBPREFS1".to_vec();
+        bytes.push(flags);
+        fs::write(root.join("preferences.db"), bytes).unwrap();
+        let preferences = Preferences::load(&root).unwrap();
+        assert_eq!(preferences.compact_size, CompactSize::Medium);
+        assert!(!preferences.concentration);
+        assert!(preferences.hover_preview);
+        assert_eq!(preferences.hide_fullscreen, flags & 4 != 0);
+        assert_eq!(preferences.volume_wheel, flags & 1 != 0);
+        assert_eq!(preferences.glow_motion, flags & 2 != 0);
+    }
+    assert_eq!(root.parent().unwrap(), std::env::temp_dir());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn concentration_blocks_only_automatic_preview_and_notice() {
+    let normal = Preferences::default();
+    assert!(normal.allow_preview(false, false));
+    assert!(!normal.allow_preview(true, false));
+    assert!(!normal.allow_preview(false, true));
+    assert!(normal.allow_notice(false));
+    assert!(!normal.allow_notice(true));
+    let quiet = Preferences {
+        concentration: true,
+        ..normal
+    };
+    assert!(!quiet.allow_preview(false, false));
+    assert!(!quiet.allow_notice(false));
+    assert!(!quiet.allow_notice(true));
+}
+
+#[test]
+fn disabling_hover_keeps_notices_and_other_settings_independent() {
+    let value = Preferences {
+        hover_preview: false,
+        ..Preferences::default()
+    };
+    assert!(!value.allow_preview(false, false));
+    assert!(value.allow_notice(false));
+    let quiet = Preferences {
+        concentration: true,
+        ..value
+    };
+    assert!(!quiet.allow_notice(false));
+    assert!(
+        !Preferences {
+            concentration: false,
+            ..quiet
+        }
+        .allow_preview(false, false)
+    );
+}
+
+#[test]
+fn fullscreen_requires_covering_the_same_display_and_valid_dimensions() {
+    let monitor = Bounds {
+        x: -1920,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    assert!(fullscreen_covers(monitor, monitor));
+    assert!(!fullscreen_covers(
+        Bounds {
+            height: 1040,
+            ..monitor
+        },
+        monitor
+    ));
+    assert!(!fullscreen_covers(Bounds { x: 0, ..monitor }, monitor));
+    assert!(!fullscreen_covers(
+        Bounds {
+            width: 0,
+            ..monitor
+        },
+        monitor
+    ));
+    assert!(!fullscreen_covers(
+        monitor,
+        Bounds {
+            height: 0,
+            ..monitor
+        }
+    ));
+}
+
+#[test]
+fn failed_save_does_not_change_the_existing_preferences() {
+    let root = fixture();
+    let original = Preferences::default();
+    original.save(&root).unwrap();
+    let changed = Preferences {
+        hide_fullscreen: true,
+        ..original
+    };
+    assert!(changed.save(&root.join("preferences.db")).is_err());
+    assert_eq!(Preferences::load(&root).unwrap(), original);
+    assert_eq!(root.parent().unwrap(), std::env::temp_dir());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn appearance_choices_round_trip_and_legacy_profiles_keep_the_existing_look() {
+    use dynamicbar_native_preview::preferences::Accent;
+    let root = fixture();
+    for accent in [
+        Accent::Automatic,
+        Accent::Ocean,
+        Accent::Sand,
+        Accent::Neutral,
+    ] {
+        for visible in [false, true] {
+            for reduce in [false, true] {
+                let value = Preferences {
+                    accent,
+                    glow_visible: visible,
+                    reduce_motion: reduce,
+                    concentration: true,
+                    compact_size: CompactSize::Large,
+                    ..Preferences::default()
+                };
+                value.save(&root).unwrap();
+                assert_eq!(Preferences::load(&root).unwrap(), value);
+            }
+        }
+    }
+    fs::write(root.join("preferences.db"), b"DBPREFS1\x03").unwrap();
+    let legacy = Preferences::load(&root).unwrap();
+    assert_eq!(legacy.accent, Accent::Automatic);
+    assert!(legacy.glow_visible);
+    assert!(!legacy.reduce_motion);
+    for bytes in [
+        b"DBPREFS2\x03\x80".as_slice(),
+        b"DBPREFS2\x03",
+        b"DBPREFS2\x03\x00extra",
+    ] {
+        fs::write(root.join("preferences.db"), bytes).unwrap();
+        assert!(Preferences::load(&root).is_err());
+        assert_eq!(fs::read(root.join("preferences.db")).unwrap(), bytes);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn appearance_policy_respects_system_motion_and_keeps_a_fixed_accent_stable() {
+    use dynamicbar_native_preview::preferences::Accent;
+    let normal = Preferences::default();
+    assert!(normal.animate_glow(false, true, false));
+    assert!(!normal.animate_glow(true, true, false));
+    assert!(!normal.animate_glow(false, false, false));
+    assert!(!normal.animate_glow(false, true, true));
+    assert!(normal.effective_reduce_motion(true));
+    assert!(!normal.effective_reduce_motion(false));
+    for value in [
+        Preferences {
+            glow_visible: false,
+            ..normal
+        },
+        Preferences {
+            reduce_motion: true,
+            ..normal
+        },
+        Preferences {
+            concentration: true,
+            ..normal
+        },
+    ] {
+        assert!(!value.animate_glow(false, true, false));
+    }
+    assert!(
+        Preferences {
+            reduce_motion: true,
+            ..normal
+        }
+        .effective_reduce_motion(false)
+    );
+    for accent in [Accent::Ocean, Accent::Sand, Accent::Neutral] {
+        assert_eq!(accent.resolve(0xff0000), accent.resolve(0x0000ff));
+    }
+    assert_eq!(Accent::Automatic.resolve(0x123456), 0x123456);
+}
+
+#[test]
+fn saving_legacy_preferences_preserves_the_original_before_migration() {
+    let root = fixture();
+    fs::create_dir_all(&root).unwrap();
+    let legacy = b"DBPREFS1\x43";
+    fs::write(root.join("preferences.db"), legacy).unwrap();
+    let mut settings = Preferences::load(&root).unwrap();
+    assert!(!root.join("preferences-backups").exists());
+    settings.reduce_motion = true;
+    settings.save(&root).unwrap();
+    assert_eq!(Preferences::load(&root).unwrap(), settings);
+    let backups: Vec<_> = fs::read_dir(root.join("preferences-backups"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(fs::read(&backups[0]).unwrap(), legacy);
+    settings.save(&root).unwrap();
+    assert_eq!(
+        fs::read_dir(root.join("preferences-backups"))
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(fs::read(&backups[0]).unwrap(), legacy);
+    assert!(root.starts_with(std::env::temp_dir()));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_legacy_backup_keeps_the_old_settings_and_current_saves_need_no_backup() {
+    let root = fixture();
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("preferences-backups"), b"blocked").unwrap();
+    let legacy = b"DBPREFS1\x03";
+    fs::write(root.join("preferences.db"), legacy).unwrap();
+    assert!(Preferences::default().save(&root).is_err());
+    assert_eq!(fs::read(root.join("preferences.db")).unwrap(), legacy);
+    fs::write(root.join("preferences.db"), b"DBPREFS2\x03\x00").unwrap();
+    Preferences::default().save(&root).unwrap();
+    assert_eq!(
+        fs::read(root.join("preferences-backups")).unwrap(),
+        b"blocked"
+    );
+    assert!(root.starts_with(std::env::temp_dir()));
+    fs::remove_dir_all(root).unwrap();
+}

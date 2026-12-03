@@ -1,0 +1,342 @@
+param(
+    [ValidateSet('Install','Check')][string]$Mode = 'Check',
+    [Parameter(Mandatory=$true)][string]$Source,
+    [Parameter(Mandatory=$true)][string]$CurrentVersion
+)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\core.ps1"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Net.Http, System.Security
+[Windows.Forms.Application]::EnableVisualStyles()
+$script:busy = $false
+$script:cancelled = $false
+$script:release = $null
+$script:verifiedKey = $null
+$base = 'https://dynamicbar-updates.marcos-godoy00001.workers.dev/'
+$stateDir = Join-Path $env:LOCALAPPDATA 'DynamicBarNativePreview\updates'
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\DynamicBarNative'
+$target = Join-Path $installDir 'DynamicBar.exe'
+$profileLock = Join-Path $env:LOCALAPPDATA 'DynamicBarNativePreview\profile\instance.lock'
+$lock = $null
+$download = $null
+$client = $null
+
+function Assert-UpdateActive {
+    [Windows.Forms.Application]::DoEvents()
+    if ($script:cancelled) { throw 'Operacion cancelada. La app anterior se conserva.' }
+}
+function Wait-Task($task) {
+    while (!$task.IsCompleted) {
+        [Windows.Forms.Application]::DoEvents()
+        if ($script:cancelled) { throw 'Operacion cancelada. La app anterior se conserva.' }
+        Start-Sleep -Milliseconds 20
+    }
+    return $task.GetAwaiter().GetResult()
+}
+function Fetch([string]$name, [string]$key, [long]$limit, [string]$destination = '') {
+    Assert-UpdateActive
+    $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Get, ($base + $name))
+    $response = $null; $inputStream = $null; $outputStream = $null
+    $createdDestination = $false; $complete = $false
+    $timeout = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(180))
+    try {
+        $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $key)
+        $response = Wait-Task ($client.SendAsync($request, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $timeout.Token))
+        Assert-UpdateActive
+        $code = [int]$response.StatusCode
+        if ($code -eq 401 -or $code -eq 403) { throw 'Revisa la clave de la beta e intenta buscar otra vez.' }
+        if ($code -eq 404) { throw 'Todavia no hay una version nativa publicada en el canal.' }
+        if ($code -ne 200) { throw "El canal no esta disponible (HTTP $code). Intenta mas tarde." }
+        if ($response.Content.Headers.ContentLength -gt $limit) { throw 'La descarga supera el tamano permitido.' }
+        $inputStream = Wait-Task ($response.Content.ReadAsStreamAsync())
+        Assert-UpdateActive
+        if ($destination) {
+            $outputStream = [IO.File]::Open($destination, [IO.FileMode]::CreateNew)
+            $createdDestination = $true
+        }
+        else { $outputStream = [IO.MemoryStream]::new() }
+        $buffer = New-Object byte[] 32768
+        $total = 0L
+        while ($true) {
+            $read = Wait-Task ($inputStream.ReadAsync($buffer, 0, $buffer.Length, $timeout.Token))
+            Assert-UpdateActive
+            if ($read -eq 0) { break }
+            $total += $read
+            if ($total -gt $limit) { throw 'La descarga supera el tamano permitido.' }
+            $outputStream.Write($buffer, 0, $read)
+            if ($destination) {
+                $progress.Value = [Math]::Min(100, [int]($total * 100 / $limit))
+                $status.Text = "Descargando DynamicBar $($script:release.version)... $($progress.Value)%"
+            }
+        }
+        $outputStream.Flush()
+        $complete = $true
+        if (!$destination) { return [Text.Encoding]::UTF8.GetString($outputStream.ToArray()) }
+    } finally {
+        $timeout.Cancel(); $timeout.Dispose(); $request.Dispose()
+        try {
+            if ($outputStream) { $outputStream.Dispose() }
+        } finally {
+            try {
+                if ($inputStream) { $inputStream.Dispose() }
+                if ($response) { $response.Dispose() }
+            } finally {
+                # Remove only a destination created by this failed transfer, after closing its handle.
+                if ($createdDestination -and !$complete -and [IO.File]::Exists($destination)) { [IO.File]::Delete($destination) }
+            }
+        }
+    }
+}
+function Set-Busy([bool]$value) {
+    $script:busy = $value
+    $script:cancelled = $false
+    $check.Enabled = !$value
+    $action.Enabled = !$value -and ($Mode -eq 'Install' -or $null -ne $script:release)
+    $keyBox.Enabled = !$value
+    $close.Text = if ($value) { 'Cancelar' } else { 'Cerrar' }
+}
+function Save-Key([string]$key) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($key)
+    try {
+        $encrypted = [Security.Cryptography.ProtectedData]::Protect($bytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $next = Join-Path $stateDir 'access.next'
+        $saved = Join-Path $stateDir 'access.bin'
+        [IO.File]::WriteAllBytes($next, $encrypted)
+        if ([IO.File]::Exists($saved)) {
+            [IO.File]::Replace($next, $saved, ($saved + '.previous'))
+            [IO.File]::Delete($saved + '.previous')
+        }
+        else { [IO.File]::Move($next, $saved) }
+    } finally { [Array]::Clear($bytes, 0, $bytes.Length) }
+}
+function Validate-App([string]$path, [string]$expectedVersion = '') {
+    $status.Text = 'Comprobando la nueva app antes de instalar...'
+    $info = [Diagnostics.ProcessStartInfo]::new($path, '--self-check')
+    $info.UseShellExecute = $false; $info.CreateNoWindow = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $end = [DateTime]::UtcNow.AddSeconds(45)
+        while (!$process.HasExited) {
+            [Windows.Forms.Application]::DoEvents()
+            if ($script:cancelled -or [DateTime]::UtcNow -gt $end) {
+                # Only the self-check process started here; never the user's app.
+                $process.Kill()
+                throw 'No se pudo completar la comprobacion. No se reemplazo la app.'
+            }
+            Start-Sleep -Milliseconds 30
+        }
+        if ($process.ExitCode -ne 0) { throw 'La nueva app no supero la comprobacion. No se reemplazo la app.' }
+    } finally { $process.Dispose() }
+    if ($expectedVersion -and (Read-AppVersion $path) -cne $expectedVersion) {
+        throw 'La version del ejecutable no coincide con el anuncio. No se reemplazo la app.'
+    }
+}
+function Wait-AppExit {
+    Assert-UpdateActive
+    # A dedicated registered message closes only the non-demo DynamicBar root.
+    [NativeUpdateExit]::Request()
+    $end = [DateTime]::UtcNow.AddSeconds(60)
+    while ([IO.File]::Exists($profileLock)) {
+        Assert-UpdateActive
+        try {
+            $probe = [IO.File]::Open($profileLock, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+            $probe.Dispose()
+            Assert-UpdateActive
+            return
+        } catch [IO.IOException] {
+            $status.Text = 'Esperando a DynamicBar. Cierra Ajustes; si usas una vista previa antigua, sal desde su icono de bandeja para continuar.'
+        }
+        [Windows.Forms.Application]::DoEvents()
+        if ($script:cancelled -or [DateTime]::UtcNow -gt $end) {
+            throw 'Cierra DynamicBar desde su bandeja y vuelve a intentar. La app anterior se conserva.'
+        }
+        Start-Sleep -Milliseconds 100
+        [NativeUpdateExit]::Request()
+    }
+    Assert-UpdateActive
+}
+function Read-AppVersion([string]$path) {
+    $info = [Diagnostics.ProcessStartInfo]::new($path, '--version')
+    $info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        if (!$process.WaitForExit(5000)) { $process.Kill(); throw 'No se pudo comprobar la version instalada.' }
+        $version = $process.StandardOutput.ReadToEnd().Trim()
+        if ($process.ExitCode -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'No se pudo comprobar la version instalada.' }
+        return $version
+    } finally { $process.Dispose() }
+}
+function Install-App([string]$payload, $release) {
+    Assert-UpdateActive
+    if (!(Test-Payload $payload $release)) { throw 'La descarga no coincide con su huella. La app anterior se conserva.' }
+    if ([IO.File]::Exists($target) -and (Test-NewerVersion (Read-AppVersion $target) $release.version)) {
+        throw 'Ya tienes una version posterior instalada. No se permite bajar de version.'
+    }
+    if ([Windows.Forms.MessageBox]::Show(
+        "Se reiniciara DynamicBar. Guarda antes cualquier texto que aun no hayas anadido a la bandeja.`n`nTus archivos guardados, recordatorios y ajustes se conservan.",
+        'Instalar DynamicBar', 'OKCancel', 'Information') -ne 'OK') { return }
+    Validate-App $payload $release.version
+    if ($script:cancelled) { throw 'Operacion cancelada.' }
+    Wait-AppExit
+    Assert-UpdateActive
+    [IO.Directory]::CreateDirectory($installDir) | Out-Null
+    Install-Payload $payload $target $release
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'DynamicBar nativo.lnk'))
+        $shortcut.TargetPath = $target
+        $shortcut.WorkingDirectory = $installDir
+        $shortcut.Description = 'DynamicBar - musica y tareas'
+        $shortcut.Save()
+        Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null
+    } catch {
+        if ([IO.File]::Exists($target + '.previous')) {
+            Restore-Previous $target
+            Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null
+        }
+        throw 'No se pudo abrir la nueva version. Se recupero la anterior si habia una copia instalada.'
+    }
+    $script:release = $null
+    $status.Text = "DynamicBar $($release.version) instalado. Ya puedes usar el acceso de Inicio."
+    $action.Enabled = $false
+    $script:installed = $true
+}
+
+# Importing the functions lets offline tests exercise the real downloader without opening a window.
+if ($MyInvocation.InvocationName -eq '.') { return }
+
+try {
+    if ($CurrentVersion -notmatch '^\d+\.\d+\.\d+$' -or !(Test-Path -LiteralPath $Source -PathType Leaf)) { throw 'Origen de instalacion no valido.' }
+    [IO.Directory]::CreateDirectory($stateDir) | Out-Null
+    try { $lock = [IO.File]::Open((Join-Path $stateDir 'update.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    catch { throw 'Ya hay una ventana de instalacion o actualizacion abierta.' }
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd("DynamicBar-Native/$CurrentVersion")
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class NativeUpdateExit {
+    private delegate bool Visit(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(Visit callback, IntPtr data);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd, string name);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+    public static void Request() {
+        uint message = RegisterWindowMessage("DynamicBar.NativePreview.UpdateExit.v1");
+        if (message == 0) return;
+        EnumWindows((hwnd, data) => {
+            if (GetProp(hwnd, "DynamicBar.NativePreview.Instance.profile.v1") != IntPtr.Zero)
+                PostMessage(hwnd, message, IntPtr.Zero, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+    }
+}
+'@
+    $form = [Windows.Forms.Form]::new()
+    $form.Text = 'DynamicBar - actualizaciones'
+    $form.ClientSize = [Drawing.Size]::new(480, 330)
+    $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false
+    $form.StartPosition = 'CenterScreen'
+    $form.Font = [Drawing.Font]::new('Segoe UI', 10)
+    $heading = [Windows.Forms.Label]::new()
+    $heading.Text = if ($Mode -eq 'Install') { 'Instalar DynamicBar' } else { 'Actualizaciones de DynamicBar' }
+    $heading.Font = [Drawing.Font]::new('Segoe UI', 15, [Drawing.FontStyle]::Bold)
+    $heading.SetBounds(22, 18, 436, 32)
+    $versionLabel = [Windows.Forms.Label]::new()
+    $versionLabel.Text = "Version actual: $CurrentVersion - Windows x64"
+    $versionLabel.SetBounds(24, 58, 430, 24)
+    $keyLabel = [Windows.Forms.Label]::new()
+    $keyLabel.Text = 'Clave de la beta (se guarda cifrada en este usuario)'
+    $keyLabel.SetBounds(24, 94, 430, 24)
+    $keyBox = [Windows.Forms.TextBox]::new()
+    $keyBox.UseSystemPasswordChar = $true; $keyBox.MaxLength = 512
+    $keyBox.SetBounds(24, 122, 430, 28)
+    $status = [Windows.Forms.Label]::new()
+    $status.SetBounds(24, 164, 430, 70)
+    $status.Text = if ($Mode -eq 'Install') {
+        'Se instalara para tu usuario, sin permisos de administrador. El acceso de Inicio abrira siempre la misma app.'
+    } else { 'Busca una version nueva cuando quieras. Solo se reinicia la barra cuando eliges instalar.' }
+    $progress = [Windows.Forms.ProgressBar]::new()
+    $progress.SetBounds(24, 242, 430, 6)
+    $check = [Windows.Forms.Button]::new(); $check.Text = 'Buscar'
+    $check.SetBounds(24, 273, 90, 34)
+    $action = [Windows.Forms.Button]::new()
+    $action.Text = if ($Mode -eq 'Install') { 'Instalar' } else { 'Instalar y reiniciar' }
+    $action.SetBounds(124, 273, 204, 34)
+    $action.Enabled = $Mode -eq 'Install'
+    $close = [Windows.Forms.Button]::new(); $close.Text = 'Cerrar'
+    $close.SetBounds(338, 273, 116, 34)
+    $form.Controls.AddRange(@($heading,$versionLabel,$keyLabel,$keyBox,$status,$progress,$check,$action,$close))
+    if ($Mode -eq 'Install') { $keyBox.Visible = $false; $keyLabel.Visible = $false; $check.Visible = $false }
+    $savedKey = Join-Path $stateDir 'access.bin'
+    if ([IO.File]::Exists($savedKey)) {
+        try {
+            $clear = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($savedKey), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+            $keyBox.Text = [Text.Encoding]::UTF8.GetString($clear)
+            [Array]::Clear($clear, 0, $clear.Length)
+        } catch { $status.Text = 'No se pudo leer la clave guardada. Introducela otra vez.' }
+    }
+    $script:installed = $false
+    $check.Add_Click({
+        if ($script:busy) { return }
+        Set-Busy $true
+        $script:release = $null; $script:verifiedKey = $null
+        try {
+            $key = $keyBox.Text.Trim()
+            if ($key.Length -lt 32 -or $key.Length -gt 512 -or $key -match '[\r\n]') { throw 'Introduce la clave de la beta para buscar actualizaciones.' }
+            $status.Text = 'Buscando una version nueva...'; $progress.Value = 0
+            $effectiveVersion = $CurrentVersion
+            if ([IO.File]::Exists($target)) {
+                $installedVersion = Read-AppVersion $target
+                if (Test-NewerVersion $installedVersion $effectiveVersion) { $effectiveVersion = $installedVersion }
+            }
+            $release = Read-Release (Fetch 'native/latest.json' $key 16384)
+            Save-Key $key
+            $script:verifiedKey = $key
+            if (Test-NewerVersion $release.version $effectiveVersion) {
+                $script:release = $release
+                $status.Text = "Disponible: DynamicBar $($release.version)."
+                if ($release.PSObject.Properties['notes']) { $status.Text += "`n" + $release.notes }
+            } else { $status.Text = "Estas al dia. DynamicBar $effectiveVersion es tu version actual." }
+        } catch { $status.Text = $_.Exception.Message }
+        finally { Set-Busy $false }
+    })
+    $keyBox.Add_TextChanged({ if (!$script:busy) { $script:release = $null; $script:verifiedKey = $null; $action.Enabled = $Mode -eq 'Install' } })
+    $action.Add_Click({
+        if ($script:busy) { return }
+        Set-Busy $true
+        try {
+            if ($Mode -eq 'Install') {
+                $release = [pscustomobject]@{ version=$CurrentVersion; size=(Get-Item -LiteralPath $Source).Length; sha256=(Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash }
+                Install-App $Source $release
+            } else {
+                if (!$script:release -or !$script:verifiedKey) { throw 'Busca primero una version nueva.' }
+                $download = Join-Path $stateDir ('download-' + [guid]::NewGuid() + '.exe')
+                Fetch ('native/' + $script:release.file) $script:verifiedKey $script:release.size $download
+                Install-App $download $script:release
+            }
+        } catch { $status.Text = $_.Exception.Message }
+        finally {
+            if ($download -and [IO.File]::Exists($download)) { [IO.File]::Delete($download) }
+            Set-Busy $false
+            if ($script:installed) { $check.Enabled = $false; $action.Enabled = $false }
+        }
+    })
+    $close.Add_Click({ if ($script:busy) { $script:cancelled = $true } else { $form.Close() } })
+    $form.Add_FormClosing({ param($sender, $eventArgs) if ($script:busy) { $eventArgs.Cancel = $true; $script:cancelled = $true } })
+    [void]$form.ShowDialog()
+} catch {
+    [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'DynamicBar', 'OK', 'Error')
+} finally {
+    if ($client) { $client.Dispose() }
+    if ($lock) { $lock.Dispose() }
+    # Only our two embedded scripts, in the unique helper directory created by Rust.
+    if ((Split-Path $PSScriptRoot -Leaf) -match '^helper-[0-9]+-[0-9]+$' -and
+        [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent)) -eq [IO.Path]::GetFullPath($stateDir)) {
+        foreach ($name in @('ui.ps1','core.ps1')) {
+            try { [IO.File]::Delete((Join-Path $PSScriptRoot $name)) } catch {}
+        }
+        try { [IO.Directory]::Delete($PSScriptRoot) } catch {}
+    }
+}

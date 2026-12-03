@@ -1,0 +1,2053 @@
+use std::{cell::RefCell, collections::VecDeque, ffi::c_void, sync::Arc};
+
+use windows::{
+    Win32::{
+        Foundation::RECT,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            DirectWrite::*,
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            Gdi::*,
+        },
+    },
+    core::{Result, w},
+};
+
+use crate::media::{Cover, Snapshot, Track};
+use dynamicbar_native_preview::playback::format_media_time;
+use dynamicbar_native_preview::visual::bar_outline;
+
+pub const FIELD: u32 = 0x202127;
+pub const INPUT_FILL: u32 = 0x17191f;
+pub const INK: u32 = 0xf4f1eb;
+pub const MUTED: u32 = 0xa6a8b2;
+pub const ACCENT: u32 = 0xf0ede6;
+pub const BACK: u32 = dynamicbar_native_preview::visual::BASE;
+const DIM: u32 = 0x29292f;
+
+pub struct Surface {
+    pub dc: HDC,
+    bitmap: HBITMAP,
+    original: HGDIOBJ,
+    bits: *mut c_void,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Surface {
+    pub fn copy_of(source: &Self) -> Result<Self> {
+        let mut copy = Self::new(source.width, source.height)?;
+        unsafe {
+            BitBlt(
+                copy.dc,
+                0,
+                0,
+                source.width,
+                source.height,
+                Some(source.dc),
+                0,
+                0,
+                SRCCOPY,
+            )?;
+        }
+        for pixel in copy.pixels_mut().chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        Ok(copy)
+    }
+    pub(crate) fn pixels_mut(&mut self) -> &mut [u8] {
+        unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts_mut(
+                self.bits.cast(),
+                (self.width * self.height * 4) as usize,
+            )
+        }
+    }
+    pub fn save_bmp(&self, path: &std::path::Path) -> Result<()> {
+        use std::io::Write;
+        let length = (self.width * self.height * 4) as u32;
+        let mut header = b"BM".to_vec();
+        header.extend((54 + length).to_le_bytes());
+        header.extend([0; 4]);
+        header.extend(54u32.to_le_bytes());
+        header.extend(40u32.to_le_bytes());
+        header.extend(self.width.to_le_bytes());
+        header.extend((-self.height).to_le_bytes());
+        header.extend(1u16.to_le_bytes());
+        header.extend(32u16.to_le_bytes());
+        header.extend([0; 24]);
+        let mut file = std::fs::File::create(path)?;
+        file.write_all(&header)?;
+        unsafe {
+            let _ = GdiFlush();
+            file.write_all(std::slice::from_raw_parts(
+                self.bits.cast::<u8>(),
+                length as usize,
+            ))?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn new(width: i32, height: i32) -> Result<Self> {
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            if dc.is_invalid() {
+                return Err(windows::core::Error::from_thread());
+            }
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = match CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            {
+                Ok(bitmap) => bitmap,
+                Err(error) => {
+                    let _ = DeleteDC(dc);
+                    return Err(error);
+                }
+            };
+            let original = SelectObject(dc, bitmap.into());
+            if original.is_invalid() {
+                let error = windows::core::Error::from_thread();
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(dc);
+                return Err(error);
+            }
+            Ok(Self {
+                dc,
+                bitmap,
+                original,
+                bits,
+                width,
+                height,
+            })
+        }
+    }
+
+    pub(crate) fn alpha(&self, x: i32, y: i32) -> u8 {
+        assert!((0..self.width).contains(&x) && (0..self.height).contains(&y));
+        unsafe {
+            let _ = GdiFlush();
+            *self
+                .bits
+                .cast::<u8>()
+                .add(((y * self.width + x) * 4 + 3) as usize)
+        }
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SelectObject(self.dc, self.original);
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+fn format(
+    writer: &IDWriteFactory,
+    size: f32,
+    weight: DWRITE_FONT_WEIGHT,
+) -> Result<IDWriteTextFormat> {
+    unsafe {
+        let text = writer.CreateTextFormat(
+            w!("Segoe UI"),
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            w!("en-US"),
+        )?;
+        text.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        text.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let ellipsis = writer.CreateEllipsisTrimmingSign(&text)?;
+        text.SetTrimming(
+            &DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                ..Default::default()
+            },
+            &ellipsis,
+        )?;
+        Ok(text)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ControlKind {
+    Surface,
+    Play,
+    Previous,
+    Next,
+    Dot,
+    Search,
+    Menu,
+    Chevron,
+    File,
+    Link,
+    Text,
+    Music,
+    Tray,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ControlStyle {
+    pub kind: ControlKind,
+    pub fill: Option<u32>,
+    pub ink: u32,
+    pub focused: bool,
+    pub playing: bool,
+}
+struct ControlPainter {
+    renderer: Renderer,
+    cache: VecDeque<(i32, i32, ControlStyle, Surface)>,
+}
+#[derive(PartialEq, Eq)]
+struct TextKey {
+    text: String,
+    width: i32,
+    height: i32,
+    size: i32,
+    ink: u32,
+    centered: bool,
+}
+struct TextPainter {
+    renderer: Renderer,
+    formats: VecDeque<(i32, bool, IDWriteTextFormat)>,
+    cache: VecDeque<(TextKey, Surface)>,
+}
+thread_local! {
+    static CONTROL_PAINTER: RefCell<Option<ControlPainter>> = const { RefCell::new(None) };
+    static TEXT_PAINTER: RefCell<Option<TextPainter>> = const { RefCell::new(None) };
+}
+
+thread_local! {
+    static PAINT_BUFFER: RefCell<Option<Surface>> = const { RefCell::new(None) };
+}
+
+/// Publish the complete background, icon and text together, including synchronous owner draw.
+pub fn buffered_paint(dc: HDC, area: RECT, paint: impl FnOnce(HDC)) -> bool {
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    if width <= 0 || height <= 0 {
+        return true;
+    }
+    PAINT_BUFFER.with(|slot| {
+        let Ok(mut cache) = slot.try_borrow_mut() else {
+            return Surface::new(width, height)
+                .is_ok_and(|surface| present_control(&surface, dc, area, paint));
+        };
+        if cache
+            .as_ref()
+            .is_none_or(|surface| surface.width < width || surface.height < height)
+        {
+            let next_width = cache
+                .as_ref()
+                .map_or(width, |surface| surface.width.max(width));
+            let next_height = cache
+                .as_ref()
+                .map_or(height, |surface| surface.height.max(height));
+            *cache = Surface::new(next_width, next_height).ok();
+        }
+        cache
+            .as_ref()
+            .is_some_and(|surface| present_control(surface, dc, area, paint))
+    })
+}
+
+fn present_control(surface: &Surface, dc: HDC, area: RECT, paint: impl FnOnce(HDC)) -> bool {
+    unsafe {
+        let saved = SaveDC(surface.dc);
+        if saved == 0 {
+            return false;
+        }
+        let _ = SetViewportOrgEx(surface.dc, -area.left, -area.top, None);
+        IntersectClipRect(surface.dc, area.left, area.top, area.right, area.bottom);
+        paint(surface.dc);
+        if !RestoreDC(surface.dc, saved).as_bool() {
+            return false;
+        }
+        BitBlt(
+            dc,
+            area.left,
+            area.top,
+            area.right - area.left,
+            area.bottom - area.top,
+            Some(surface.dc),
+            0,
+            0,
+            SRCCOPY,
+        )
+        .is_ok()
+    }
+}
+
+/// Keep native control names and behavior; only their visible text uses DirectWrite.
+pub fn paint_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32, centered: bool) -> bool {
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    if text.is_empty() || width <= 0 || height <= 0 {
+        return true;
+    }
+    TEXT_PAINTER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            let Ok(renderer) = Renderer::new() else {
+                return false;
+            };
+            *slot = Some(TextPainter {
+                renderer,
+                formats: VecDeque::new(),
+                cache: VecDeque::new(),
+            });
+        }
+        let painter = slot.as_mut().unwrap();
+        let index = if let Some(index) = painter.cache.iter().position(|(key, _)| {
+            key.width == width
+                && key.height == height
+                && key.size == size
+                && key.ink == ink
+                && key.centered == centered
+                && key.text == text
+        }) {
+            index
+        } else {
+            let format_index = if let Some(index) = painter
+                .formats
+                .iter()
+                .position(|(s, c, _)| *s == size && *c == centered)
+            {
+                index
+            } else {
+                let Ok(format) = format(
+                    &painter.renderer.writer,
+                    size as f32,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                ) else {
+                    return false;
+                };
+                if centered
+                    && unsafe { format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER) }.is_err()
+                {
+                    return false;
+                }
+                if painter.formats.len() == 16 {
+                    painter.formats.pop_front();
+                }
+                painter.formats.push_back((size, centered, format));
+                painter.formats.len() - 1
+            };
+            let Ok(surface) = Surface::new(width, height) else {
+                return false;
+            };
+            let renderer = &painter.renderer;
+            unsafe {
+                if renderer
+                    .canvas
+                    .BindDC(
+                        surface.dc,
+                        &RECT {
+                            left: 0,
+                            top: 0,
+                            right: width,
+                            bottom: height,
+                        },
+                    )
+                    .is_err()
+                {
+                    return false;
+                }
+                renderer.canvas.BeginDraw();
+                renderer.canvas.Clear(Some(&color(0, 0.0)));
+                renderer.text(
+                    text,
+                    rect(0.0, 0.0, width as f32, height as f32),
+                    &painter.formats[format_index].2,
+                    ink,
+                );
+                if renderer.canvas.EndDraw(None, None).is_err() {
+                    return false;
+                }
+            }
+            if painter.cache.len() == 48 {
+                painter.cache.pop_front();
+            }
+            painter.cache.push_back((
+                TextKey {
+                    text: text.to_owned(),
+                    width,
+                    height,
+                    size,
+                    ink,
+                    centered,
+                },
+                surface,
+            ));
+            painter.cache.len() - 1
+        };
+        unsafe {
+            GdiAlphaBlend(
+                dc,
+                area.left,
+                area.top,
+                width,
+                height,
+                painter.cache[index].1.dc,
+                0,
+                0,
+                width,
+                height,
+                BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                },
+            )
+            .as_bool()
+        }
+    })
+}
+
+/// Small premultiplied sprites retain D2D antialiasing when composited into native child controls.
+pub fn paint_control(dc: HDC, area: RECT, style: ControlStyle) -> bool {
+    paint_control_alpha(dc, area, style, 255)
+}
+pub fn paint_control_alpha(dc: HDC, area: RECT, style: ControlStyle, opacity: u8) -> bool {
+    if style.kind == ControlKind::Surface && style.fill.is_none() && !style.focused {
+        return true;
+    }
+    CONTROL_PAINTER.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            let Ok(renderer) = Renderer::new() else {
+                return false;
+            };
+            *slot = Some(ControlPainter {
+                renderer,
+                cache: VecDeque::new(),
+            });
+        }
+        let painter = slot.as_mut().unwrap();
+        let (width, height) = (area.right - area.left, area.bottom - area.top);
+        if width <= 0 || height <= 0 {
+            return false;
+        }
+        let index = if let Some(index) = painter
+            .cache
+            .iter()
+            .position(|(w, h, key, _)| *w == width && *h == height && *key == style)
+        {
+            index
+        } else {
+            let Ok(surface) = painter.renderer.control_sprite(width, height, style) else {
+                return false;
+            };
+            if painter.cache.len() == 24 {
+                painter.cache.pop_front();
+            }
+            painter.cache.push_back((width, height, style, surface));
+            painter.cache.len() - 1
+        };
+        let surface = &painter.cache[index].3;
+        unsafe {
+            GdiAlphaBlend(
+                dc,
+                area.left,
+                area.top,
+                width,
+                height,
+                surface.dc,
+                0,
+                0,
+                width,
+                height,
+                BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: opacity,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                },
+            )
+            .as_bool()
+        }
+    })
+}
+
+pub struct Renderer {
+    writer: IDWriteFactory,
+    factory: ID2D1Factory,
+    canvas: ID2D1DCRenderTarget,
+    bitmap: Option<(Arc<Cover>, ID2D1Bitmap)>,
+    surface: Option<Surface>,
+    back: Option<Surface>,
+    brush: ID2D1SolidColorBrush,
+    small: IDWriteTextFormat,
+    label: IDWriteTextFormat,
+    heading: IDWriteTextFormat,
+    track_heading: IDWriteTextFormat,
+    time_heading: IDWriteTextFormat,
+    tint: u32,
+    automatic_tint: u32,
+    accent_choice: dynamicbar_native_preview::preferences::Accent,
+    glow_visible: bool,
+    face: ID2D1LinearGradientBrush,
+    mood: Option<ID2D1RadialGradientBrush>,
+    rim: Option<ID2D1RadialGradientBrush>,
+    glow_phase: f32,
+    transition_pixels: Option<(u64, Vec<u8>)>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Frame<'a> {
+    pub view: crate::panel::View,
+    pub time: dynamicbar_native_preview::countdown::Countdown,
+    pub time_remaining: u64,
+    pub system: Option<crate::performance::Sample>,
+    pub transition: Option<(u64, &'a Surface, f32, (f32, f32))>,
+    pub notification_preview: Option<(&'a str, &'a str)>,
+    pub notification_count: usize,
+    pub concentration: bool,
+    pub countdown_label: Option<&'a str>,
+    pub countdown_notice: bool,
+    pub width: i32,
+    pub height: i32,
+    pub dpi: u32,
+    pub full: bool,
+    pub data: &'a Snapshot,
+    pub clock: &'a str,
+    pub demo: bool,
+    pub shelf: bool,
+    pub shelf_count: usize,
+    pub shelf_unavailable: bool,
+    pub shelf_searching: bool,
+    pub shelf_composing: bool,
+    pub volume_hud: bool,
+    pub field_focus: u32,
+    pub shelf_has_query: bool,
+    pub shelf_view: dynamicbar_native_preview::shelf::View,
+    pub lyric_line: Option<&'a str>,
+    pub lyric_status: &'a str,
+    pub reminder_alert: Option<&'a str>,
+    pub reminder_count: usize,
+    pub seek_preview: Option<u64>,
+}
+
+impl Renderer {
+    pub fn set_glow_phase(&mut self, phase: f32) {
+        self.glow_phase = phase;
+    }
+    pub fn set_glow_visible(&mut self, visible: bool) {
+        self.glow_visible = visible;
+    }
+    pub fn set_accent(&mut self, accent: dynamicbar_native_preview::preferences::Accent) {
+        self.accent_choice = accent;
+    }
+    pub fn accent(&self) -> u32 {
+        if self.bitmap.is_some()
+            || self.accent_choice != dynamicbar_native_preview::preferences::Accent::Automatic
+        {
+            self.tint
+        } else {
+            0x9da9bf
+        }
+    }
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let api: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let canvas = api.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: pixel_format(),
+                dpiX: 96.0,
+                dpiY: 96.0,
+                ..Default::default()
+            })?;
+            canvas.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let brush = canvas.CreateSolidColorBrush(&color(INK, 1.0), None)?;
+            let writer: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let small = format(&writer, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            let label = format(&writer, 14.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            let heading = format(&writer, 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+            let track_heading = format(&writer, 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+            let time_heading = format(&writer, 36.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+            time_heading.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            track_heading.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            track_heading.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 24.0, 19.0)?;
+            let face_stops = canvas.CreateGradientStopCollection(
+                &[
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: color(0x202126, 1.0),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.45,
+                        color: color(0x15161b, 1.0),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: color(0x101115, 1.0),
+                    },
+                ],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let face = canvas.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: windows_numerics::Vector2 { X: 0.0, Y: 0.0 },
+                    endPoint: windows_numerics::Vector2 { X: 0.0, Y: 352.0 },
+                },
+                None,
+                &face_stops,
+            )?;
+            Ok(Self {
+                writer,
+                factory: api,
+                canvas,
+                bitmap: None,
+                surface: None,
+                back: None,
+                brush,
+                small,
+                label,
+                heading,
+                track_heading,
+                time_heading,
+                tint: BACK,
+                automatic_tint: BACK,
+                accent_choice: Default::default(),
+                glow_visible: true,
+                face,
+                mood: None,
+                rim: None,
+                glow_phase: 0.0,
+                transition_pixels: None,
+            })
+        }
+    }
+
+    fn control_sprite(&self, width: i32, height: i32, style: ControlStyle) -> Result<Surface> {
+        let surface = Surface::new(width, height)?;
+        let (w, h) = (width as f32, height as f32);
+        let (cx, cy) = (
+            if matches!(style.kind, ControlKind::Music | ControlKind::Tray) {
+                16.0 * h / 28.0
+            } else {
+                w / 2.0
+            },
+            h / 2.0,
+        );
+        let scale = h / 48.0;
+        unsafe {
+            self.canvas.BindDC(
+                surface.dc,
+                &RECT {
+                    left: 0,
+                    top: 0,
+                    right: width,
+                    bottom: height,
+                },
+            )?;
+            self.canvas.BeginDraw();
+            self.canvas.Clear(Some(&color(0, 0.0)));
+            if let Some(fill) = style.fill {
+                self.brush(fill, 1.0);
+                if matches!(style.kind, ControlKind::Play | ControlKind::Dot) {
+                    self.circle(cx, cy, w.min(h) / 2.0 - 2.0 * scale);
+                } else {
+                    self.canvas.FillRoundedRectangle(
+                        &rounded(rect(0.0, 0.0, w, h), h * 0.38),
+                        &self.brush,
+                    );
+                }
+            }
+            self.brush(style.ink, 1.0);
+            if matches!(
+                style.kind,
+                ControlKind::Search
+                    | ControlKind::Menu
+                    | ControlKind::Chevron
+                    | ControlKind::File
+                    | ControlKind::Link
+                    | ControlKind::Text
+                    | ControlKind::Music
+                    | ControlKind::Tray
+            ) {
+                let unit = h / 28.0;
+                let line = |x1: f32, y1: f32, x2: f32, y2: f32| {
+                    self.canvas.DrawLine(
+                        windows_numerics::Vector2 {
+                            X: cx + x1 * unit,
+                            Y: cy + y1 * unit,
+                        },
+                        windows_numerics::Vector2 {
+                            X: cx + x2 * unit,
+                            Y: cy + y2 * unit,
+                        },
+                        &self.brush,
+                        1.5 * unit,
+                        None,
+                    );
+                };
+                match style.kind {
+                    ControlKind::Music => {
+                        line(-1.0, 4.0, -1.0, -5.0);
+                        line(-1.0, -5.0, 5.0, -6.5);
+                        line(5.0, -6.5, 5.0, 2.5);
+                        self.canvas.DrawEllipse(
+                            &D2D1_ELLIPSE {
+                                point: windows_numerics::Vector2 {
+                                    X: cx - 3.0 * unit,
+                                    Y: cy + 4.0 * unit,
+                                },
+                                radiusX: 2.0 * unit,
+                                radiusY: 1.6 * unit,
+                            },
+                            &self.brush,
+                            1.5 * unit,
+                            None,
+                        );
+                        self.canvas.DrawEllipse(
+                            &D2D1_ELLIPSE {
+                                point: windows_numerics::Vector2 {
+                                    X: cx + 3.0 * unit,
+                                    Y: cy + 2.5 * unit,
+                                },
+                                radiusX: 2.0 * unit,
+                                radiusY: 1.6 * unit,
+                            },
+                            &self.brush,
+                            1.5 * unit,
+                            None,
+                        );
+                    }
+                    ControlKind::Tray => {
+                        line(-6.0, -1.0, -4.0, -5.0);
+                        line(-4.0, -5.0, 4.0, -5.0);
+                        line(4.0, -5.0, 6.0, -1.0);
+                        line(-6.0, -1.0, -6.0, 5.0);
+                        line(-6.0, 5.0, 6.0, 5.0);
+                        line(6.0, 5.0, 6.0, -1.0);
+                        line(-6.0, -1.0, -2.0, -1.0);
+                        line(-2.0, -1.0, -1.0, 1.0);
+                        line(-1.0, 1.0, 1.0, 1.0);
+                        line(1.0, 1.0, 2.0, -1.0);
+                        line(2.0, -1.0, 6.0, -1.0);
+                    }
+                    ControlKind::File => {
+                        line(-5.0, -7.0, 1.0, -7.0);
+                        line(1.0, -7.0, 5.0, -3.0);
+                        line(5.0, -3.0, 5.0, 7.0);
+                        line(5.0, 7.0, -5.0, 7.0);
+                        line(-5.0, 7.0, -5.0, -7.0);
+                        line(1.0, -7.0, 1.0, -3.0);
+                        line(1.0, -3.0, 5.0, -3.0);
+                    }
+                    ControlKind::Link => {
+                        line(-5.0, 5.0, 5.0, -5.0);
+                        line(-2.0, -5.0, 5.0, -5.0);
+                        line(5.0, -5.0, 5.0, 2.0);
+                    }
+                    ControlKind::Text => {
+                        line(-6.0, -5.0, 6.0, -5.0);
+                        line(-6.0, 0.0, 3.0, 0.0);
+                        line(-6.0, 5.0, 5.0, 5.0);
+                    }
+                    ControlKind::Search => {
+                        self.canvas.DrawEllipse(
+                            &D2D1_ELLIPSE {
+                                point: windows_numerics::Vector2 {
+                                    X: cx - unit,
+                                    Y: cy - unit,
+                                },
+                                radiusX: 4.5 * unit,
+                                radiusY: 4.5 * unit,
+                            },
+                            &self.brush,
+                            1.5 * unit,
+                            None,
+                        );
+                        line(2.5, 2.5, 6.0, 6.0);
+                    }
+                    ControlKind::Menu => {
+                        for y in [-4.0, 0.0, 4.0] {
+                            line(-5.0, y, 5.0, y);
+                        }
+                    }
+                    ControlKind::Chevron => {
+                        line(-5.0, 2.0, 0.0, -3.0);
+                        line(0.0, -3.0, 5.0, 2.0);
+                    }
+                    _ => {}
+                }
+            } else if style.kind == ControlKind::Play && style.playing {
+                for offset in [-5.5, 2.0] {
+                    self.canvas.FillRoundedRectangle(
+                        &rounded(
+                            rect(
+                                cx + offset * scale,
+                                cy - 7.0 * scale,
+                                cx + (offset + 3.5) * scale,
+                                cy + 7.0 * scale,
+                            ),
+                            1.2 * scale,
+                        ),
+                        &self.brush,
+                    );
+                }
+            } else if matches!(
+                style.kind,
+                ControlKind::Play | ControlKind::Previous | ControlKind::Next
+            ) {
+                let previous = style.kind == ControlKind::Previous;
+                let direction = if previous { -1.0 } else { 1.0 };
+                let geometry = self.factory.CreatePathGeometry()?;
+                let sink = geometry.Open()?;
+                sink.BeginFigure(
+                    windows_numerics::Vector2 {
+                        X: cx - 4.0 * scale * direction,
+                        Y: cy - 6.5 * scale,
+                    },
+                    D2D1_FIGURE_BEGIN_FILLED,
+                );
+                sink.AddLines(&[
+                    windows_numerics::Vector2 {
+                        X: cx + 5.5 * scale * direction,
+                        Y: cy,
+                    },
+                    windows_numerics::Vector2 {
+                        X: cx - 4.0 * scale * direction,
+                        Y: cy + 6.5 * scale,
+                    },
+                ]);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                self.canvas.FillGeometry(&geometry, &self.brush, None);
+                if style.kind != ControlKind::Play {
+                    let x = cx + if previous { -7.0 } else { 7.0 } * scale;
+                    self.canvas.FillRoundedRectangle(
+                        &rounded(
+                            rect(x - scale, cy - 6.5 * scale, x + scale, cy + 6.5 * scale),
+                            scale * 0.7,
+                        ),
+                        &self.brush,
+                    );
+                }
+            }
+            if style.focused {
+                self.brush(style.ink, 0.9);
+                self.canvas.DrawRoundedRectangle(
+                    &rounded(rect(1.0, 1.0, w - 1.0, h - 1.0), h * 0.38),
+                    &self.brush,
+                    1.0,
+                    None,
+                );
+            }
+            self.canvas.EndDraw(None, None)?;
+        }
+        Ok(surface)
+    }
+
+    pub fn paint(&mut self, frame: Frame<'_>) -> Result<&Surface> {
+        self.paint_sized(frame, frame.width, frame.height)
+    }
+
+    pub fn paint_animation(
+        &mut self,
+        frame: Frame<'_>,
+        width: i32,
+        height: i32,
+    ) -> Result<&Surface> {
+        self.paint_sized(frame, width.max(frame.width), height.max(frame.height))
+    }
+
+    fn paint_sized(
+        &mut self,
+        frame: Frame<'_>,
+        buffer_width: i32,
+        buffer_height: i32,
+    ) -> Result<&Surface> {
+        if !self
+            .back
+            .as_ref()
+            .is_some_and(|s| s.width == buffer_width && s.height == buffer_height)
+        {
+            self.back = Some(Surface::new(buffer_width, buffer_height)?);
+        }
+        let surface = self.back.as_ref().unwrap();
+        unsafe {
+            self.canvas.BindDC(
+                surface.dc,
+                &RECT {
+                    left: 0,
+                    top: 0,
+                    right: buffer_width,
+                    bottom: buffer_height,
+                },
+            )?;
+            self.canvas.SetDpi(frame.dpi as f32, frame.dpi as f32);
+            self.canvas.BeginDraw();
+            self.canvas
+                .Clear(Some(&color(BACK, if frame.full { 1.0 } else { 0.0 })));
+        }
+        let cover = frame
+            .data
+            .track
+            .as_ref()
+            .and_then(|track| track.cover.as_ref());
+        let mut art_changed = false;
+        if let Some(cover) = cover {
+            if !self
+                .bitmap
+                .as_ref()
+                .is_some_and(|(cached, _)| Arc::ptr_eq(cached, cover))
+            {
+                art_changed = true;
+                self.automatic_tint =
+                    dynamicbar_native_preview::visual::cover_accent(&cover.pixels);
+                self.bitmap = self
+                    .load_cover(cover)
+                    .ok()
+                    .map(|bitmap| (Arc::clone(cover), bitmap));
+            }
+        } else {
+            art_changed = self.bitmap.take().is_some();
+            self.automatic_tint = if frame.demo && frame.data.track.is_some() {
+                0x201625
+            } else {
+                BACK
+            };
+        }
+        let tint = self.accent_choice.resolve(self.automatic_tint);
+        if self.tint != tint || art_changed {
+            self.tint = tint;
+            self.mood = if tint == BACK {
+                None
+            } else {
+                self.mood_brush(tint).ok()
+            };
+            self.rim = if tint == BACK {
+                None
+            } else {
+                self.rim_brush(self.accent()).ok()
+            };
+        }
+        let w = frame.width as f32 * 96.0 / frame.dpi as f32;
+        let h = frame.height as f32 * 96.0 / frame.dpi as f32;
+        let whole = self.outline(w, h)?;
+        self.brush(BACK, 1.0);
+        unsafe {
+            self.face
+                .SetEndPoint(windows_numerics::Vector2 { X: 0.0, Y: h });
+            self.canvas.FillGeometry(&whole, &self.face, None);
+            if let Some(mood) = &self.mood {
+                self.canvas.FillGeometry(&whole, mood, None);
+            }
+        }
+        if self.glow_visible {
+            self.lower_light(&whole, w, h, frame.data.track.is_some());
+        }
+        self.brush(0x5b606d, 0.5);
+        unsafe { self.canvas.DrawGeometry(&whole, &self.brush, 1.0, None) };
+        if frame.full {
+            self.expanded(&frame, w);
+        } else {
+            if frame
+                .transition
+                .is_none_or(|(_, _, progress, _)| progress < 0.25)
+            {
+                // Retire the compact label early so it cannot sit behind the expanded header.
+                if let Some((_, _, progress, _)) = frame.transition {
+                    let fade = (progress / 0.25).clamp(0.0, 1.0);
+                    let compact_layer = D2D1_LAYER_PARAMETERS {
+                        contentBounds: rect(0.0, 0.0, w, h),
+                        opacity: 1.0 - fade * fade * (3.0 - 2.0 * fade),
+                        ..Default::default()
+                    };
+                    unsafe {
+                        self.canvas.PushLayer(&compact_layer, None);
+                    }
+                }
+                self.compact(&frame, w, h);
+                if frame.transition.is_some() {
+                    unsafe {
+                        self.canvas.PopLayer();
+                    }
+                }
+            }
+        }
+        if frame.reminder_count > 0 && (!frame.full || w < 560.0) {
+            self.brush(0xf5bc70, 1.0);
+            self.circle(w - if frame.full { 112.0 } else { 25.0 }, 20.0, 3.0);
+        }
+        if frame.full && frame.concentration {
+            self.moon(w - 240.0, 28.0);
+        }
+        if !frame.full && frame.notification_count > 0 {
+            self.brush(0xa2c8e5, 1.0);
+            self.circle(w - 25.0, 31.0, 2.5);
+        }
+        unsafe { self.canvas.EndDraw(None, None)? };
+        if !frame.full
+            && let Some((revision, source, progress, (left, top))) = frame.transition
+        {
+            if self
+                .transition_pixels
+                .as_ref()
+                .is_none_or(|(cached, _)| *cached != revision)
+            {
+                unsafe {
+                    let _ = GdiFlush();
+                    let pixels = std::slice::from_raw_parts(
+                        source.bits.cast::<u8>(),
+                        (source.width * source.height * 4) as usize,
+                    );
+                    self.transition_pixels = Some((revision, pixels.to_vec()));
+                }
+            }
+            let factor = frame.dpi as f32 / 96.0;
+            let surface = self.back.as_mut().unwrap();
+            let stride = surface.width as usize;
+            crate::transition::composite(
+                surface.pixels_mut(),
+                (frame.width as usize, frame.height as usize),
+                stride,
+                &self.transition_pixels.as_ref().unwrap().1,
+                (source.width as usize, source.height as usize),
+                (
+                    (left * factor).round() as i32,
+                    (top * factor).round() as i32,
+                ),
+                (crate::panel::reveal(progress) * 255.0).round() as u8,
+            );
+        }
+        std::mem::swap(&mut self.surface, &mut self.back);
+        Ok(self.surface.as_ref().unwrap())
+    }
+
+    fn compact(&self, frame: &Frame<'_>, width: f32, height: f32) {
+        if let Some((app, title)) = frame.notification_preview {
+            self.text(
+                app,
+                rect(33.0, 2.0, width - 33.0, 20.0),
+                &self.small,
+                0xa2c8e5,
+            );
+            self.text(
+                title,
+                rect(33.0, 19.0, width - 33.0, 38.0),
+                &self.label,
+                INK,
+            );
+            return;
+        }
+        if frame.reminder_alert.is_none()
+            && !frame.volume_hud
+            && let Some(label) = frame.countdown_label
+        {
+            if !frame.concentration && (frame.countdown_notice || frame.data.track.is_none()) {
+                let (kind, value) = if let Some(kind) = label.strip_suffix(" completado") {
+                    (kind, "Completado")
+                } else if let Some(kind) = label.strip_suffix(" terminado") {
+                    (kind, "Terminado")
+                } else {
+                    label.split_once(" · ").unwrap_or(("Temporizador", label))
+                };
+                self.text(
+                    kind,
+                    rect(33.0, 2.0, width - 30.0, 20.0),
+                    &self.small,
+                    0xf5bc70,
+                );
+                self.text(
+                    value,
+                    rect(33.0, 19.0, width - 30.0, 38.0),
+                    &self.label,
+                    INK,
+                );
+                return;
+            }
+            self.brush(0xf5bc70, 1.0);
+            self.circle(width - 17.0, 9.0, 2.5);
+        }
+        if let Some(alert) = frame.reminder_alert {
+            self.text(
+                "Recordatorio",
+                rect(33.0, 2.0, width - 36.0, 20.0),
+                &self.small,
+                0xf5bc70,
+            );
+            self.text(
+                alert,
+                rect(33.0, 19.0, width - 36.0, 37.0),
+                &self.label,
+                INK,
+            );
+            return;
+        }
+        if frame.volume_hud {
+            self.text(
+                if frame.data.muted == Some(true) && width > 180.0 {
+                    "Volumen del PC · silenciado"
+                } else if frame.data.muted == Some(true) {
+                    "Silencio"
+                } else if width > 180.0 {
+                    "Volumen del PC"
+                } else {
+                    "Volumen"
+                },
+                rect(25.0, 0.0, width - 20.0, 19.0),
+                &self.small,
+                MUTED,
+            );
+            let percent = frame
+                .data
+                .volume
+                .map_or_else(|| "—".into(), |value| format!("{value}%"));
+            self.text(&percent, rect(25.0, 17.0, 68.0, 38.0), &self.label, INK);
+            self.rule(76.0, 28.0, width - 25.0, 3.0, DIM);
+            if let Some(value) = frame.data.volume {
+                self.rule(
+                    76.0,
+                    28.0,
+                    76.0 + (width - 101.0).max(0.0) * f32::from(value) / 100.0,
+                    3.0,
+                    ACCENT,
+                );
+            }
+            return;
+        }
+        if let Some(track) = &frame.data.track {
+            self.art(27.0, 7.0, 26.0, frame.demo);
+            let right = width - 64.0;
+            if let Some(line) = frame.lyric_line {
+                self.text(line, rect(63.0, 4.0, right, 35.0), &self.label, INK);
+            } else {
+                self.text(&track.title, rect(63.0, 3.0, right, 21.0), &self.label, INK);
+                self.text(
+                    &track.artist,
+                    rect(63.0, 19.0, right, 36.0),
+                    &self.small,
+                    MUTED,
+                );
+            }
+            if frame.concentration {
+                self.moon(width - 47.0, 20.0);
+            } else {
+                self.play_state(width - 47.0, 20.0, track.playing);
+            }
+            if height > 62.0 {
+                self.rule(14.0, 43.0, width - 14.0, 1.0, DIM);
+                self.text(
+                    if let Some(label) = frame.countdown_label {
+                        label
+                    } else if track.playing {
+                        "Reproduciendo"
+                    } else {
+                        "En pausa"
+                    },
+                    rect(40.0, 46.0, width - 130.0, 68.0),
+                    &self.small,
+                    MUTED,
+                );
+                self.progress(track, width - 116.0, 56.0, width - 40.0);
+            }
+        } else {
+            let small = width < 126.0;
+            let clock_left = if small { 15.0 } else { (width - 90.0) / 2.0 };
+            if frame.concentration {
+                self.moon(clock_left + 12.0, 20.0);
+            } else {
+                self.brush(DIM, 1.0);
+                self.circle(clock_left + 12.0, 20.0, if small { 7.0 } else { 11.0 });
+                self.brush(ACCENT, 1.0);
+                self.rule(
+                    clock_left + 11.5,
+                    if small { 16.5 } else { 14.5 },
+                    clock_left + 13.0,
+                    if small { 4.0 } else { 6.0 },
+                    ACCENT,
+                );
+                self.rule(clock_left + 12.0, 19.3, clock_left + 16.5, 1.5, ACCENT);
+            }
+            self.text(
+                frame.clock,
+                rect(
+                    clock_left + if small { 27.0 } else { 32.0 },
+                    1.0,
+                    width - if small { 22.0 } else { 5.0 },
+                    38.0,
+                ),
+                if small { &self.label } else { &self.heading },
+                INK,
+            );
+            if height > 65.0 {
+                self.rule(15.0, 43.0, width - 15.0, 1.0, DIM);
+                self.text(
+                    "Música y tareas",
+                    rect(40.0, 46.0, width - 40.0, 70.0),
+                    &self.small,
+                    MUTED,
+                );
+            }
+        }
+    }
+
+    fn moon(&self, x: f32, y: f32) {
+        self.text(
+            "☾",
+            rect(x - 7.0, y - 11.0, x + 9.0, y + 11.0),
+            &self.label,
+            0xc7cde5,
+        );
+    }
+
+    fn expanded(&self, frame: &Frame<'_>, width: f32) {
+        let split = width / 2.0;
+        let right = split + 14.0;
+        self.panel(rect(34.0, 12.0, 426.0, 44.0), 16.0);
+        use crate::panel::View;
+        match frame.view {
+            View::Time => {
+                let label = match frame.time.routine() {
+                    dynamicbar_native_preview::countdown::Routine::Work => "Pomodoro · enfoque",
+                    dynamicbar_native_preview::countdown::Routine::ShortBreak => "Descanso corto",
+                    dynamicbar_native_preview::countdown::Routine::LongBreak => "Descanso largo",
+                    _ => "Tiempo",
+                };
+                self.text(
+                    label,
+                    rect(40.0, 76.0, width - 40.0, 104.0),
+                    &self.heading,
+                    INK,
+                );
+                let remaining = frame.time_remaining;
+                let clock = format!("{:02}:{:02}", remaining / 60, remaining % 60);
+                self.text(
+                    &clock,
+                    rect(width * 0.5 - 100.0, 112.0, width * 0.5 + 100.0, 157.0),
+                    &self.time_heading,
+                    INK,
+                );
+                let state = match frame.time.phase {
+                    dynamicbar_native_preview::countdown::Phase::Idle => {
+                        "Elige una duración o comienza un Pomodoro"
+                    }
+                    dynamicbar_native_preview::countdown::Phase::Running => {
+                        "En curso · puedes seguir usando la barra"
+                    }
+                    dynamicbar_native_preview::countdown::Phase::Paused => "En pausa",
+                    _ => "Tiempo cumplido",
+                };
+                self.text(
+                    state,
+                    rect(40.0, 168.0, width - 40.0, 190.0),
+                    &self.small,
+                    MUTED,
+                );
+                return;
+            }
+            View::System => {
+                self.text(
+                    "Equipo",
+                    rect(40.0, 76.0, width - 40.0, 104.0),
+                    &self.heading,
+                    INK,
+                );
+                self.text(
+                    "Uso del sistema · se actualiza mientras lo ves",
+                    rect(40.0, 108.0, width - 40.0, 132.0),
+                    &self.small,
+                    MUTED,
+                );
+                let cpu = frame
+                    .system
+                    .and_then(|sample| sample.cpu_percent)
+                    .map_or_else(|| "Midiendo…".to_owned(), |value| format!("{value:.0} %"));
+                self.text(
+                    "CPU",
+                    rect(40.0, 158.0, split - 16.0, 182.0),
+                    &self.label,
+                    MUTED,
+                );
+                self.text(
+                    &cpu,
+                    rect(40.0, 192.0, split - 16.0, 234.0),
+                    &self.time_heading,
+                    INK,
+                );
+                self.text(
+                    "Memoria RAM",
+                    rect(right, 158.0, width - 40.0, 182.0),
+                    &self.label,
+                    MUTED,
+                );
+                let memory = frame.system.map_or_else(
+                    || "Midiendo…".to_owned(),
+                    |sample| format!("{} %", sample.memory_percent),
+                );
+                self.text(
+                    &memory,
+                    rect(right, 192.0, width - 40.0, 234.0),
+                    &self.time_heading,
+                    INK,
+                );
+                if let Some(sample) = frame.system {
+                    self.text(
+                        &format!(
+                            "{:.1} / {:.1} GB",
+                            sample.memory_used_bytes as f64 / 1073741824.0,
+                            sample.memory_total_bytes as f64 / 1073741824.0
+                        ),
+                        rect(right, 246.0, width - 40.0, 274.0),
+                        &self.small,
+                        MUTED,
+                    );
+                }
+                self.text(
+                    "Medición de Windows · no incluye GPU",
+                    rect(40.0, 304.0, width - 40.0, 328.0),
+                    &self.small,
+                    MUTED,
+                );
+                return;
+            }
+            View::Copies | View::Notices => return,
+            _ => {}
+        }
+        if frame.shelf {
+            if frame.shelf_composing {
+                self.text(
+                    "Guardar en Bandeja",
+                    rect(40.0, 76.0, width - 176.0, 106.0),
+                    &self.heading,
+                    INK,
+                );
+                self.input_surface(
+                    rect(40.0, 124.0, width - 40.0, 258.0),
+                    12.0,
+                    frame.field_focus == crate::shelf_ui::INPUT,
+                );
+                return;
+            }
+            if frame.shelf_searching {
+                self.input_surface(
+                    rect(88.0, 76.0, width - 40.0, 109.0),
+                    10.0,
+                    frame.field_focus == crate::shelf_ui::SEARCH_INPUT,
+                );
+            } else {
+                let title = match frame.shelf_view {
+                    dynamicbar_native_preview::shelf::View::Pending => "Pendientes",
+                    dynamicbar_native_preview::shelf::View::Scheduled => "Próximos",
+                    _ => "Bandeja",
+                };
+                self.text(
+                    title,
+                    rect(40.0, 76.0, width - 176.0, 106.0),
+                    &self.heading,
+                    INK,
+                );
+            }
+            if frame.shelf_count == 0 {
+                self.text(
+                    if frame.shelf_unavailable {
+                        "No se pudo abrir Bandeja"
+                    } else if frame.shelf_has_query {
+                        "Sin coincidencias"
+                    } else {
+                        "Todavía no hay elementos"
+                    },
+                    rect(44.0, 152.0, width - 44.0, 180.0),
+                    &self.label,
+                    INK,
+                );
+                self.text(
+                    if frame.shelf_has_query {
+                        "Prueba otra búsqueda o pulsa Esc para ver todo"
+                    } else {
+                        "Arrastra un archivo o elige Añadir para conservar algo"
+                    },
+                    rect(44.0, 187.0, width - 44.0, 213.0),
+                    &self.small,
+                    MUTED,
+                );
+            }
+            return;
+        }
+        let source = frame
+            .data
+            .preferred_source
+            .as_ref()
+            .map(|source| {
+                if frame.data.sources.iter().any(|live| live.id == source.id) {
+                    source.label.clone()
+                } else {
+                    format!("No disponible · {}", source.label)
+                }
+            })
+            .unwrap_or_else(|| {
+                if frame.demo {
+                    "Demostración".into()
+                } else {
+                    "Automático · Windows".into()
+                }
+            });
+        self.text(
+            &source,
+            rect(156.0, 138.0, width - 40.0, 158.0),
+            &self.small,
+            MUTED,
+        );
+        self.art(40.0, 64.0, 96.0, frame.demo && frame.data.track.is_some());
+        if let Some(track) = &frame.data.track {
+            self.text(
+                &track.title,
+                rect(156.0, 62.0, width - 40.0, 112.0),
+                &self.track_heading,
+                INK,
+            );
+            self.text(
+                &track.artist,
+                rect(156.0, 114.0, width - 40.0, 136.0),
+                &self.label,
+                MUTED,
+            );
+            if !frame.full || track.seek_target().is_none() {
+                self.progress(track, 40.0, 168.0, width - 40.0);
+            }
+            if let Some(clock) = &track.timeline {
+                let (position, duration) = clock.position(std::time::Instant::now());
+                self.text(
+                    &format_media_time(frame.seek_preview.unwrap_or(position)),
+                    rect(40.0, 180.0, 100.0, 200.0),
+                    &self.small,
+                    MUTED,
+                );
+                self.text(
+                    &format_media_time(duration),
+                    rect(width - 84.0, 180.0, width - 40.0, 200.0),
+                    &self.small,
+                    MUTED,
+                );
+            }
+        } else {
+            self.text(
+                "Tu música, aquí",
+                rect(156.0, 70.0, width - 40.0, 101.0),
+                &self.heading,
+                INK,
+            );
+            self.text(
+                "Abre tu reproductor para empezar",
+                rect(156.0, 104.0, width - 40.0, 126.0),
+                &self.small,
+                MUTED,
+            );
+        }
+        let volume = if frame.data.audio_error {
+            "Error".into()
+        } else {
+            frame
+                .data
+                .volume
+                .map_or_else(|| "—".to_owned(), |value| format!("{value}%"))
+        };
+        self.text(
+            &volume,
+            rect(width - 72.0, 304.0, width - 32.0, 330.0),
+            &self.label,
+            INK,
+        );
+        if frame.lyric_line.is_none() {
+            self.text(
+                frame.lyric_status,
+                rect(140.0, 274.0, width - 40.0, 292.0),
+                &self.small,
+                MUTED,
+            );
+        }
+    }
+
+    fn input_surface(&self, edges: D2D_RECT_F, radius: f32, focused: bool) {
+        self.brush(INPUT_FILL, 1.0);
+        unsafe {
+            self.canvas
+                .FillRoundedRectangle(&rounded(edges, radius), &self.brush);
+            self.brush(if focused { 0xc0ccdf } else { 0x6d7380 }, 1.0);
+            self.canvas.DrawRoundedRectangle(
+                &rounded(edges, radius),
+                &self.brush,
+                if focused { 1.5 } else { 1.0 },
+                None,
+            );
+        }
+    }
+
+    fn panel(&self, edges: D2D_RECT_F, radius: f32) {
+        self.brush(FIELD, 1.0);
+        unsafe {
+            self.canvas
+                .FillRoundedRectangle(&rounded(edges, radius), &self.brush);
+        }
+        self.brush(self.tint, 0.16);
+        unsafe {
+            self.canvas
+                .DrawRoundedRectangle(&rounded(edges, radius), &self.brush, 1.0, None);
+            self.brush(0x737b8d, 0.12);
+            self.canvas.DrawLine(
+                windows_numerics::Vector2 {
+                    X: edges.left + radius,
+                    Y: edges.top + 0.5,
+                },
+                windows_numerics::Vector2 {
+                    X: edges.right - radius,
+                    Y: edges.top + 0.5,
+                },
+                &self.brush,
+                0.7,
+                None,
+            );
+        }
+    }
+
+    fn text(&self, value: &str, edges: D2D_RECT_F, format: &IDWriteTextFormat, rgb: u32) {
+        if edges.right <= edges.left {
+            return;
+        }
+        self.brush(rgb, 1.0);
+        let text: Vec<u16> = value.encode_utf16().collect();
+        unsafe {
+            self.canvas.DrawText(
+                &text,
+                format,
+                &edges,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    }
+
+    fn outline(&self, width: f32, height: f32) -> Result<ID2D1PathGeometry> {
+        let points: Vec<_> = bar_outline(width, height)
+            .into_iter()
+            .map(|(x, y)| windows_numerics::Vector2 { X: x, Y: y })
+            .collect();
+        unsafe {
+            let geometry = self.factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            sink.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLines(&points[1..]);
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            Ok(geometry)
+        }
+    }
+
+    fn mood_brush(&self, rgb: u32) -> Result<ID2D1RadialGradientBrush> {
+        unsafe {
+            let stops = self.canvas.CreateGradientStopCollection(
+                &[
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: color(rgb, 0.20),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.55,
+                        color: color(rgb, 0.055),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: color(rgb, 0.0),
+                    },
+                ],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            self.canvas.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: windows_numerics::Vector2 { X: 150.0, Y: 120.0 },
+                    gradientOriginOffset: windows_numerics::Vector2 { X: -30.0, Y: -20.0 },
+                    radiusX: 380.0,
+                    radiusY: 310.0,
+                },
+                None,
+                &stops,
+            )
+        }
+    }
+
+    fn rim_brush(&self, rgb: u32) -> Result<ID2D1RadialGradientBrush> {
+        unsafe {
+            let stops = self.canvas.CreateGradientStopCollection(
+                &[
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: color(rgb, 0.68),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.42,
+                        color: color(rgb, 0.26),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.8,
+                        color: color(rgb, 0.025),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: color(rgb, 0.0),
+                    },
+                ],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            self.canvas.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: windows_numerics::Vector2 { X: 292.0, Y: 344.0 },
+                    gradientOriginOffset: windows_numerics::Vector2 { X: 0.0, Y: 0.0 },
+                    radiusX: 260.0,
+                    radiusY: 76.0,
+                },
+                None,
+                &stops,
+            )
+        }
+    }
+
+    fn lower_light(&self, outline: &ID2D1PathGeometry, width: f32, height: f32, media: bool) {
+        if !media {
+            return;
+        }
+        if let Some(rim) = &self.rim {
+            unsafe {
+                rim.SetCenter(windows_numerics::Vector2 {
+                    X: width * (0.5 + 0.14 * (self.glow_phase * std::f32::consts::TAU / 8.0).sin()),
+                    Y: height + 1.0,
+                });
+                rim.SetRadiusX(width * 0.65);
+                rim.SetRadiusY(if height > 177.0 { 36.0 } else { 14.0 });
+                self.canvas.FillGeometry(outline, rim, None);
+            }
+        }
+    }
+
+    fn load_cover(&self, cover: &Cover) -> Result<ID2D1Bitmap> {
+        let rounded = dynamicbar_native_preview::visual::rounded_art(
+            cover.width,
+            cover.height,
+            &cover.pixels,
+        );
+        let pixels = rounded.as_deref().unwrap_or(&cover.pixels);
+        unsafe {
+            self.canvas.CreateBitmap(
+                D2D_SIZE_U {
+                    width: cover.width,
+                    height: cover.height,
+                },
+                Some(pixels.as_ptr().cast()),
+                cover.width * 4,
+                &D2D1_BITMAP_PROPERTIES {
+                    pixelFormat: pixel_format(),
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                },
+            )
+        }
+    }
+
+    fn art(&self, x: f32, y: f32, size: f32, demo: bool) {
+        let edges = rect(x, y, x + size, y + size);
+        self.brush(if demo { 0x322759 } else { DIM }, 1.0);
+        unsafe {
+            self.canvas
+                .FillRoundedRectangle(&rounded(edges, size / 6.0), &self.brush)
+        };
+        if let Some((cover, bitmap)) = &self.bitmap {
+            let (w, h) = (cover.width as f32, cover.height as f32);
+            let side = w.min(h);
+            let source = rect(
+                (w - side) / 2.0,
+                (h - side) / 2.0,
+                (w + side) / 2.0,
+                (h + side) / 2.0,
+            );
+            unsafe {
+                self.canvas.DrawBitmap(
+                    bitmap,
+                    Some(&edges),
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    Some(&source),
+                );
+            }
+        } else if demo {
+            self.brush(0x7551a5, 1.0);
+            self.circle(x + size * 0.51, y + size * 0.48, size * 0.34);
+            self.brush(0xdf9aa3, 1.0);
+            self.circle(x + size * 0.59, y + size * 0.40, size * 0.18);
+            self.rule(
+                x + size * 0.20,
+                y + size * 0.61,
+                x + size * 0.81,
+                size * 0.042,
+                0xeea7a7,
+            );
+            self.rule(
+                x + size * 0.24,
+                y + size * 0.71,
+                x + size * 0.74,
+                size * 0.038,
+                0x9f78c3,
+            );
+        } else {
+            self.brush(MUTED, 1.0);
+            let center_x = x + size / 2.0;
+            let center_y = y + size / 2.0;
+            self.circle(center_x, center_y, size * 0.22);
+            self.brush(DIM, 1.0);
+            self.circle(center_x, center_y, size * 0.145);
+            self.brush(MUTED, 1.0);
+            self.circle(center_x, center_y, size * 0.035);
+        }
+    }
+
+    fn play_state(&self, x: f32, y: f32, playing: bool) {
+        let rgb = if playing { ACCENT } else { MUTED };
+        if playing {
+            self.rule(x - 5.0, y - 2.5, x - 3.0, 5.0, rgb);
+            self.rule(x - 1.0, y - 5.0, x + 1.0, 10.0, rgb);
+            self.rule(x + 3.0, y - 3.5, x + 5.0, 7.0, rgb);
+        } else {
+            self.rule(x - 3.5, y - 4.0, x - 1.2, 8.0, rgb);
+            self.rule(x + 1.2, y - 4.0, x + 3.5, 8.0, rgb);
+        }
+    }
+
+    fn progress(&self, track: &Track, left: f32, y: f32, right: f32) {
+        if let Some((position, duration)) = track
+            .timeline
+            .as_ref()
+            .map(|clock| clock.position(std::time::Instant::now()))
+            && right > left
+        {
+            self.rule(left, y, right, 2.0, DIM);
+            self.rule(
+                left,
+                y,
+                left + (right - left) * (position as f32 / duration as f32),
+                2.0,
+                ACCENT,
+            );
+        }
+    }
+
+    fn circle(&self, x: f32, y: f32, radius: f32) {
+        unsafe {
+            self.canvas.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: windows_numerics::Vector2 { X: x, Y: y },
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &self.brush,
+            );
+        }
+    }
+
+    fn rule(&self, x: f32, y: f32, right: f32, weight: f32, rgb: u32) {
+        if right > x {
+            self.brush(rgb, 1.0);
+            unsafe {
+                self.canvas
+                    .FillRectangle(&rect(x, y, right, y + weight), &self.brush)
+            };
+        }
+    }
+
+    fn brush(&self, rgb: u32, alpha: f32) {
+        unsafe { self.brush.SetColor(&color(rgb, alpha)) };
+    }
+}
+
+pub fn check_control_art() -> Result<()> {
+    let renderer = Renderer::new()?;
+    let style = ControlStyle {
+        kind: ControlKind::Play,
+        fill: Some(ACCENT),
+        ink: 0x101113,
+        focused: false,
+        playing: true,
+    };
+    let surface = renderer.control_sprite(48, 48, style)?;
+    assert_eq!(surface.alpha(0, 0), 0);
+    assert_eq!(surface.alpha(24, 24), 255);
+    assert!((0..48).any(|y| (0..48).any(|x| (1..255).contains(&surface.alpha(x, y)))));
+    let destination = Surface::new(90, 48)?;
+    for width in 48..82 {
+        assert!(paint_control(
+            destination.dc,
+            RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: 48
+            },
+            style
+        ));
+    }
+    CONTROL_PAINTER.with(|slot| assert_eq!(slot.borrow().as_ref().unwrap().cache.len(), 24));
+    let target = Surface::new(80, 80)?;
+    unsafe {
+        SetDCBrushColor(target.dc, windows::Win32::Foundation::COLORREF(0x00332211));
+        FillRect(
+            target.dc,
+            &RECT {
+                right: 80,
+                bottom: 80,
+                ..Default::default()
+            },
+            HBRUSH(GetStockObject(DC_BRUSH).0),
+        );
+    }
+    assert!(buffered_paint(
+        target.dc,
+        RECT {
+            left: 10,
+            top: 20,
+            right: 60,
+            bottom: 60
+        },
+        |staging| unsafe {
+            SetDCBrushColor(staging, windows::Win32::Foundation::COLORREF(0x00665544));
+            FillRect(
+                staging,
+                &RECT {
+                    left: 10,
+                    top: 20,
+                    right: 60,
+                    bottom: 60,
+                },
+                HBRUSH(GetStockObject(DC_BRUSH).0),
+            );
+            assert_eq!(
+                GetPixel(target.dc, 12, 22),
+                windows::Win32::Foundation::COLORREF(0x00332211),
+                "A control must not expose its cleared background before its text and icon are composed"
+            );
+        }
+    ));
+    assert_eq!(
+        unsafe { GetPixel(target.dc, 12, 22) },
+        windows::Win32::Foundation::COLORREF(0x00665544)
+    );
+    assert_eq!(
+        unsafe { GetPixel(target.dc, 2, 2) },
+        windows::Win32::Foundation::COLORREF(0x00332211)
+    );
+    let text_area = RECT {
+        left: 0,
+        top: 0,
+        right: 90,
+        bottom: 48,
+    };
+    for number in 0..60 {
+        assert!(paint_text(
+            destination.dc,
+            text_area,
+            &format!("Música {number}"),
+            14,
+            INK,
+            false
+        ));
+    }
+    TEXT_PAINTER.with(|slot| {
+        let slot = slot.borrow();
+        let painter = slot.as_ref().unwrap();
+        assert_eq!(painter.cache.len(), 48);
+        assert_eq!(painter.formats.len(), 1);
+        let sprite = &painter.cache.back().unwrap().1;
+        assert_eq!(sprite.alpha(0, 0), 0);
+        assert!((0..48).any(|y| (0..90).any(|x| sprite.alpha(x, y) > 0)));
+    });
+    Ok(())
+}
+
+pub fn check() -> Result<()> {
+    let mut renderer = Renderer::new()?;
+    let surface = renderer.paint(Frame {
+        view: crate::panel::View::Music,
+        time: Default::default(),
+        time_remaining: 1500,
+        system: None,
+        transition: None,
+        notification_preview: None,
+        notification_count: 0,
+        concentration: false,
+        countdown_label: None,
+        countdown_notice: false,
+        width: 126,
+        height: 40,
+        dpi: 96,
+        full: false,
+        data: &Snapshot::default(),
+        clock: "19:24",
+        demo: false,
+        shelf: false,
+        shelf_count: 0,
+        shelf_unavailable: false,
+        shelf_searching: false,
+        shelf_composing: false,
+        volume_hud: false,
+        field_focus: 0,
+        shelf_has_query: false,
+        shelf_view: Default::default(),
+        lyric_line: None,
+        lyric_status: "Sin letra sincronizada",
+        reminder_alert: None,
+        reminder_count: 0,
+        seek_preview: None,
+    })?;
+    assert_eq!(surface.alpha(0, 20), 0);
+    assert_eq!(surface.alpha(63, 20), 255);
+    assert!((0..40).any(|y| (0..26).any(|x| (1..255).contains(&surface.alpha(x, y)))));
+    let mut demo = Snapshot::demo();
+    demo.track.as_mut().unwrap().cover = Some(Arc::new(Cover {
+        width: 32,
+        height: 32,
+        pixels: [70, 100, 180, 255].repeat(32 * 32),
+    }));
+    for (dpi, notice) in [(96, false), (120, false), (144, false), (96, true)] {
+        let width = 584 * dpi / 96;
+        let height = 352 * dpi / 96;
+        let frame = Frame {
+            view: crate::panel::View::Music,
+            time: Default::default(),
+            time_remaining: 1500,
+            system: None,
+            transition: None,
+            notification_preview: None,
+            notification_count: 0,
+            concentration: false,
+            countdown_label: Some("Temporizador · 4:59"),
+            countdown_notice: notice,
+            width,
+            height,
+            dpi: dpi as u32,
+            full: false,
+            data: &demo,
+            clock: "19:24",
+            demo: true,
+            shelf: false,
+            shelf_count: 0,
+            shelf_unavailable: false,
+            shelf_searching: false,
+            shelf_composing: false,
+            volume_hud: false,
+            field_focus: 0,
+            shelf_has_query: false,
+            shelf_view: Default::default(),
+            lyric_line: Some("Línea sintética de prueba para la barra"),
+            lyric_status: "Demostración",
+            reminder_alert: None,
+            reminder_count: 0,
+            seek_preview: None,
+        };
+        let surface = renderer.paint(frame)?;
+        assert_eq!(surface.alpha(0, height / 2), 0);
+        assert_eq!(surface.alpha(width / 2, height / 2), 255);
+        assert!(surface.alpha(width / 2, height - 1) > 0);
+        let published = renderer
+            .paint(Frame {
+                full: true,
+                view: crate::panel::View::Time,
+                ..frame
+            })?
+            .dc;
+        let old_clock: Vec<_> = (120..154)
+            .step_by(3)
+            .flat_map(|y| {
+                (210..376)
+                    .step_by(3)
+                    .map(move |x| unsafe { GetPixel(published, x, y) })
+            })
+            .collect();
+        renderer.paint(Frame {
+            full: true,
+            view: crate::panel::View::Copies,
+            ..frame
+        })?;
+        let still_published: Vec<_> = (120..154)
+            .step_by(3)
+            .flat_map(|y| {
+                (210..376)
+                    .step_by(3)
+                    .map(move |x| unsafe { GetPixel(published, x, y) })
+            })
+            .collect();
+        assert!(
+            old_clock == still_published,
+            "Preparing another view must not overwrite the published background"
+        );
+        let cached = renderer.bitmap.as_ref().unwrap().1.clone();
+        for accent in [
+            dynamicbar_native_preview::preferences::Accent::Ocean,
+            dynamicbar_native_preview::preferences::Accent::Sand,
+            dynamicbar_native_preview::preferences::Accent::Neutral,
+            dynamicbar_native_preview::preferences::Accent::Automatic,
+        ] {
+            renderer.set_accent(accent);
+            renderer.paint(frame)?;
+            assert_eq!(renderer.accent(), accent.resolve(renderer.automatic_tint));
+            assert_eq!(
+                windows::core::Interface::as_raw(&cached),
+                windows::core::Interface::as_raw(&renderer.bitmap.as_ref().unwrap().1)
+            );
+        }
+        renderer.set_glow_visible(false);
+        renderer.paint(frame)?;
+        renderer.set_glow_visible(true);
+    }
+    Ok(())
+}
+
+fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+fn rounded(rect: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect,
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
+fn color(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((rgb >> 16) & 255) as f32 / 255.0,
+        g: ((rgb >> 8) & 255) as f32 / 255.0,
+        b: (rgb & 255) as f32 / 255.0,
+        a: alpha,
+    }
+}
+
+fn pixel_format() -> D2D1_PIXEL_FORMAT {
+    D2D1_PIXEL_FORMAT {
+        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+    }
+}

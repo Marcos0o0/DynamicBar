@@ -1,0 +1,32 @@
+# Public source allowlist; local previews, profiles and development evidence stay private.
+/*
+!/.gitignore
+!/.cargo/
+!/.github/
+!/Cargo.toml
+!/Cargo.lock
+!/app.manifest
+!/build.rs
+!/package-release.ps1
+!/LICENSE
+!/README.md
+!/PRIVACY.md
+!/UNINSTALL.md
+!/SIGNING.md
+!/THIRD-PARTY-NOTICES.txt
+!/src/
+!/tests/
+!/updates/
+!/pc-tools/
+!/file-tools/
+!/scripts/
+!/packaging/
+
+# Credentials are never source files.
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+access.bin
+*.log

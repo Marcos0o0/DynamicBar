@@ -1,0 +1,220 @@
+use crate::state::Bounds;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::Path,
+};
+const MAGIC: &[u8; 8] = b"DBPREFS1";
+const CURRENT_MAGIC: &[u8; 8] = b"DBPREFS2";
+
+fn backup_legacy(directory: &Path, nonce: u128) -> io::Result<()> {
+    let source = match File::open(directory.join("preferences.db")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    source.take(10).read_to_end(&mut bytes)?;
+    if bytes.len() != 9 || bytes.get(..8) != Some(MAGIC) {
+        return Ok(());
+    }
+    let backups = directory.join("preferences-backups");
+    fs::create_dir_all(&backups)?;
+    let path = backups.join(format!("preferences-v1-{}-{nonce}.db", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    let result = file.write_all(&bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Accent {
+    #[default]
+    Automatic = 0,
+    Ocean = 1,
+    Sand = 2,
+    Neutral = 3,
+}
+impl Accent {
+    pub fn resolve(self, automatic: u32) -> u32 {
+        match self {
+            Self::Automatic => automatic,
+            Self::Ocean => 0x7fb7df,
+            Self::Sand => 0xddb38c,
+            Self::Neutral => 0x9da9bf,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Carátula",
+            Self::Ocean => "Océano",
+            Self::Sand => "Arena",
+            Self::Neutral => "Neutro",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CompactSize {
+    #[default]
+    Medium = 0,
+    Small = 1,
+    Large = 2,
+}
+impl CompactSize {
+    pub fn width(self, content: bool) -> i32 {
+        match (self, content) {
+            (Self::Small, false) => 112,
+            (Self::Small, true) => 232,
+            (Self::Medium, false) => 126,
+            (Self::Medium, true) => 280,
+            (Self::Large, false) => 150,
+            (Self::Large, true) => 344,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Preferences {
+    pub volume_wheel: bool,
+    pub glow_motion: bool,
+    pub hide_fullscreen: bool,
+    pub concentration: bool,
+    pub compact_size: CompactSize,
+    pub hover_preview: bool,
+    pub accent: Accent,
+    pub glow_visible: bool,
+    pub reduce_motion: bool,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            volume_wheel: true,
+            glow_motion: true,
+            hide_fullscreen: false,
+            concentration: false,
+            compact_size: CompactSize::Medium,
+            hover_preview: true,
+            accent: Accent::Automatic,
+            glow_visible: true,
+            reduce_motion: false,
+        }
+    }
+}
+impl Preferences {
+    pub fn effective_reduce_motion(self, system: bool) -> bool {
+        self.reduce_motion || system
+    }
+    pub fn animate_glow(self, transitioning: bool, playing: bool, system_reduced: bool) -> bool {
+        self.glow_visible
+            && self.glow_motion
+            && !self.concentration
+            && !transitioning
+            && playing
+            && !self.effective_reduce_motion(system_reduced)
+    }
+    pub fn allow_preview(self, pinned: bool, volume_hud: bool) -> bool {
+        self.hover_preview && !self.concentration && !pinned && !volume_hud
+    }
+    pub fn allow_notice(self, panel_open: bool) -> bool {
+        !self.concentration && !panel_open
+    }
+    pub fn load(directory: &Path) -> io::Result<Self> {
+        let file = match File::open(directory.join("preferences.db")) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(error),
+        };
+        let mut bytes = Vec::new();
+        file.take(11).read_to_end(&mut bytes)?;
+        let legacy = bytes.len() == 9 && bytes.get(..8) == Some(MAGIC);
+        let current = bytes.len() == 10 && bytes.get(..8) == Some(CURRENT_MAGIC);
+        if (!legacy && !current)
+            || bytes[8] & !127 != 0
+            || (bytes[8] >> 4) & 3 == 3
+            || current && bytes[9] & !15 != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Ajustes no reconocidos.",
+            ));
+        }
+        Ok(Self {
+            volume_wheel: bytes[8] & 1 != 0,
+            glow_motion: bytes[8] & 2 != 0,
+            hide_fullscreen: bytes[8] & 4 != 0,
+            concentration: bytes[8] & 8 != 0,
+            compact_size: match (bytes[8] >> 4) & 3 {
+                1 => CompactSize::Small,
+                2 => CompactSize::Large,
+                _ => CompactSize::Medium,
+            },
+            hover_preview: bytes[8] & 64 == 0,
+            accent: if legacy {
+                Accent::Automatic
+            } else {
+                match bytes[9] & 3 {
+                    1 => Accent::Ocean,
+                    2 => Accent::Sand,
+                    3 => Accent::Neutral,
+                    _ => Accent::Automatic,
+                }
+            },
+            glow_visible: legacy || bytes[9] & 4 == 0,
+            reduce_motion: !legacy && bytes[9] & 8 != 0,
+        })
+    }
+    pub fn save(self, directory: &Path) -> io::Result<()> {
+        fs::create_dir_all(directory)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        backup_legacy(directory, nonce)?;
+        let temporary = directory.join(format!("preferences-{}-{nonce}.next", std::process::id()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        let result = (|| {
+            file.write_all(CURRENT_MAGIC)?;
+            file.write_all(&[u8::from(self.volume_wheel)
+                | (u8::from(self.glow_motion) << 1)
+                | (u8::from(self.hide_fullscreen) << 2)
+                | (u8::from(self.concentration) << 3)
+                | ((self.compact_size as u8) << 4)
+                | (u8::from(!self.hover_preview) << 6)])?;
+            file.write_all(&[(self.accent as u8)
+                | (u8::from(!self.glow_visible) << 2)
+                | (u8::from(self.reduce_motion) << 3)])?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary, directory.join("preferences.db"))
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temporary);
+        }
+        result
+    }
+}
+
+pub fn fullscreen_covers(window: Bounds, monitor: Bounds) -> bool {
+    window.width > 0
+        && window.height > 0
+        && monitor.width > 0
+        && monitor.height > 0
+        && i64::from(window.x) <= i64::from(monitor.x) + 2
+        && i64::from(window.y) <= i64::from(monitor.y) + 2
+        && i64::from(window.x) + i64::from(window.width)
+            >= i64::from(monitor.x) + i64::from(monitor.width) - 2
+        && i64::from(window.y) + i64::from(window.height)
+            >= i64::from(monitor.y) + i64::from(monitor.height) - 2
+}
