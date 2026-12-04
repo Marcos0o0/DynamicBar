@@ -562,12 +562,13 @@ impl App {
         let dpi = self.dpi;
         let width = scale(584, dpi);
         let height = scale(352, dpi);
-        let lyric = dynamicbar_native_preview::lyrics::panel_text(
-            self.lyric_line.as_deref(),
-            self.data.track.is_some(),
+        let lyric = crate::lyric_view::Content::from_snapshot(
+            &self.data,
+            self.lyrics.as_deref(),
+            self.lyric_timing,
             self.lyric_pending,
             self.lyric_retry.waiting(),
-            self.lyrics.is_some(),
+            self.lyric_status,
         );
         controls::capture_controls(|| {
             self.controls.layout(width, height, dpi);
@@ -634,7 +635,6 @@ impl App {
             shelf_has_query: self.shelf.has_query(),
             shelf_view: self.shelf.view,
             lyric_line: self.lyric_line.as_deref(),
-            lyric_status: self.lyric_status,
             reminder_alert: None,
             reminder_count: self.reminder_count,
             seek_preview: None,
@@ -879,7 +879,6 @@ impl App {
             shelf_has_query: self.shelf.has_query(),
             shelf_view: self.shelf.view,
             lyric_line: self.lyric_line.as_deref(),
-            lyric_status: self.lyric_status,
             reminder_alert: self.reminder_alert.as_deref(),
             reminder_count: self.reminder_count,
             seek_preview: self.seek_gesture.and_then(|target| {
@@ -984,12 +983,13 @@ impl App {
             if new_geometry || self.shelf.needs_layout() {
                 self.shelf.layout(bounds.width, dpi);
             }
-            let lyric_panel = dynamicbar_native_preview::lyrics::panel_text(
-                self.lyric_line.as_deref(),
-                self.data.track.is_some(),
+            let lyric_panel = crate::lyric_view::Content::from_snapshot(
+                &self.data,
+                self.lyrics.as_deref(),
+                self.lyric_timing,
                 self.lyric_pending,
                 self.lyric_retry.waiting(),
-                self.lyrics.is_some(),
+                self.lyric_status,
             );
             self.controls.sync(
                 &self.data,
@@ -999,6 +999,17 @@ impl App {
                 Some(lyric_panel),
                 self.seek_gesture.is_some(),
             );
+            if self.controls.lyrics_animating()
+                && self.frame_at.is_none()
+                && self
+                    .frame_clock
+                    .as_ref()
+                    .and_then(|clock| clock.handle())
+                    .is_none()
+                && !self.schedule_frame(true)
+            {
+                self.controls.stop_lyrics();
+            }
             let activity = dynamicbar_native_preview::activity::caption(
                 self.countdown,
                 self.reminder_count,
@@ -1211,6 +1222,7 @@ impl App {
             self.volume_gesture.end();
             self.seek_gesture = None;
             self.frame_at = None;
+            self.controls.stop_lyrics();
             self.motion.snap(self.target);
             self.lyric_timer = false;
             self.playhead_timer = false;
@@ -1609,7 +1621,17 @@ impl App {
     }
 
     fn frame(&mut self) {
-        let Some(last) = self.frame_at else { return };
+        let Some(last) = self.frame_at else {
+            if self.controls.advance_lyrics(Instant::now()) {
+                if !self.schedule_frame(false) {
+                    self.controls.stop_lyrics();
+                    self.stop_frames();
+                }
+            } else {
+                self.stop_frames();
+            }
+            return;
+        };
         let now = Instant::now();
         if self
             .motion
@@ -1618,7 +1640,6 @@ impl App {
             self.frame_at = Some(now);
         } else {
             self.frame_at = None;
-            self.stop_frames();
         }
         let render_started = Instant::now();
         self.repaint();
@@ -1631,11 +1652,16 @@ impl App {
                 self.motion.progress
             );
         }
-        if self.frame_at.is_some() && !self.schedule_frame(false) {
+        let lyric_active = self.controls.advance_lyrics(now);
+        if (self.frame_at.is_some() || lyric_active) && !self.schedule_frame(false) {
             self.frame_at = None;
+            self.controls.stop_lyrics();
             self.stop_frames();
             self.motion.snap(self.target);
             self.repaint();
+        }
+        if self.frame_at.is_none() && !lyric_active {
+            self.stop_frames();
         }
     }
 
@@ -5475,6 +5501,11 @@ fn keyboard(msg: &MSG, hwnd: HWND) -> bool {
     })
 }
 
+fn pending_frame_timer(app: Option<&App>) -> Option<HANDLE> {
+    app.and_then(|app| app.frame_clock.as_ref())
+        .and_then(|clock| clock.handle())
+}
+
 pub fn run(options: Options) -> Result<()> {
     use dynamicbar_native_preview::{
         instance::{self, Instance},
@@ -5582,13 +5613,7 @@ pub fn run(options: Options) -> Result<()> {
         });
         let mut msg = MSG::default();
         loop {
-            let timer = APP.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .filter(|app| app.frame_at.is_some())
-                    .and_then(|app| app.frame_clock.as_ref())
-                    .and_then(|clock| clock.handle())
-            });
+            let timer = APP.with(|slot| pending_frame_timer(slot.borrow().as_ref()));
             if let Some(timer) = timer {
                 let wake = unsafe {
                     MsgWaitForMultipleObjectsEx(
@@ -5952,6 +5977,24 @@ pub(crate) fn check_transition(
                 !app.interactive,
                 "Automation must never request foreground activation"
             );
+            app.frame_clock = Some(crate::frame_clock::FrameClock::new()?);
+            assert!(app.frame_at.is_none());
+            assert!(app.schedule_frame(true));
+            let lyric_only_timer = pending_frame_timer(Some(&app)).expect(
+                "The message pump must receive an armed frame clock while bar geometry is idle",
+            );
+            assert_eq!(
+                unsafe {
+                    windows::Win32::System::Threading::WaitForSingleObject(lyric_only_timer, 1000)
+                },
+                windows::Win32::Foundation::WAIT_OBJECT_0
+            );
+            app.frame();
+            assert!(
+                pending_frame_timer(Some(&app)).is_none(),
+                "A completed lyric-only frame must disarm the clock"
+            );
+            app.frame_clock = None;
             let base_color = crate::draw::Surface::new(584, 352)?;
             let bridge_color = crate::draw::Surface::new(584, 352)?;
             let painted = crate::draw::Surface::new(8, 8)?;
@@ -6192,7 +6235,6 @@ pub(crate) fn check_transition(
                             shelf_has_query: false,
                             shelf_view: app.shelf.view,
                             lyric_line: app.lyric_line.as_deref(),
-                            lyric_status: "Sincronizada",
                             reminder_alert: None,
                             reminder_count: 0,
                             seek_preview: None,

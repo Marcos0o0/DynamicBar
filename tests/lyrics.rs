@@ -1,6 +1,63 @@
 use dynamicbar_native_preview::lyrics::{Lyrics, Song, query, same_metadata};
 
 #[test]
+fn surrounding_lines_follow_the_clock_and_leave_missing_neighbors_empty() {
+    let lyrics = Lyrics::parse("[00:01]Uno\n[00:03]Dos\n[00:05]Tres").unwrap();
+    let before = lyrics.context_with_timing(0, Default::default());
+    assert_eq!(
+        (before.previous, before.current, before.next),
+        (None, None, Some("Uno"))
+    );
+    let first = lyrics.context_with_timing(10_000_000, Default::default());
+    assert_eq!(
+        (first.previous, first.current, first.next),
+        (None, Some("Uno"), Some("Dos"))
+    );
+    let middle = lyrics.context_with_timing(30_000_000, Default::default());
+    assert_eq!(
+        (middle.previous, middle.current, middle.next),
+        (Some("Uno"), Some("Dos"), Some("Tres"))
+    );
+    let last = lyrics.context_with_timing(50_000_000, Default::default());
+    assert_eq!(
+        (last.previous, last.current, last.next),
+        (Some("Dos"), Some("Tres"), None)
+    );
+    assert_eq!(
+        lyrics.context_with_timing(10_000_000, Default::default()),
+        first
+    );
+}
+
+#[test]
+fn surrounding_lines_keep_instrumental_gaps_and_compose_both_offsets() {
+    use dynamicbar_native_preview::lyrics::Timing;
+    let lyrics = Lyrics::parse("[offset:500]\n[00:02]Uno\n[00:03]\n[00:05]Dos").unwrap();
+    let mut timing = Timing::default();
+    timing.adjust(500);
+    let gap = lyrics.context_with_timing(20_000_000, timing);
+    assert_eq!(
+        (gap.previous, gap.current, gap.next),
+        (Some("Uno"), None, Some("Dos"))
+    );
+    assert_eq!(
+        lyrics.context_with_timing(40_000_000, timing).current,
+        Some("Dos")
+    );
+    assert_eq!(lyrics.current_with_timing(20_000_000, timing), None);
+}
+
+#[test]
+fn surrounding_lines_do_not_offer_discarded_duplicate_timestamp_entries() {
+    let lyrics = Lyrics::parse("[00:01]Anterior\n[00:02]Descartada\n[00:02]Actual\n[00:03]Descartada también\n[00:03]Siguiente").unwrap();
+    let context = lyrics.context_with_timing(20_000_000, Default::default());
+    assert_eq!(
+        (context.previous, context.current, context.next),
+        (Some("Anterior"), Some("Actual"), Some("Siguiente"))
+    );
+}
+
+#[test]
 fn panel_text_distinguishes_lookup_gap_and_unavailable_without_inventing_a_line() {
     use dynamicbar_native_preview::lyrics::panel_text;
     assert_eq!(

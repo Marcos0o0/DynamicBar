@@ -11,6 +11,7 @@ pub mod feedback;
 pub mod glow;
 #[cfg(windows)]
 pub mod instance;
+pub mod lyric_motion;
 pub mod lyrics;
 pub mod new_file;
 pub mod notifications;

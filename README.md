@@ -4,6 +4,10 @@ Versión nativa de DynamicBar para Windows, escrita en Rust y publicada bajo **G
 
 Barra para Windows x64 con música y letra sincronizada actual, temporizador/Pomodoro, Bandeja, recordatorios, Copias opcionales y controles del equipo. El código corresponde a la beta 0.3.0. Avisos externos de Windows no está disponible en la entrega EXE.
 
+## Letras · cambio en desarrollo
+
+La vista abierta muestra anterior, actual y siguiente; la barra cerrada conserva solo la actual. El realce es tenue, la transición dura 180 ms y se omite con movimiento reducido. Este cambio aún no se ha publicado en el canal de beta 0.3.0.
+
 ## Compilar y comprobar
 
 Necesitas Windows x64, Rust con el destino x86_64-pc-windows-msvc y las herramientas C++ de Visual Studio Build Tools/SDK de Windows. El proyecto usa CRT estático mediante .cargo/config.toml.

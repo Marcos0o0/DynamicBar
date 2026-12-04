@@ -25,6 +25,8 @@ mod help;
 #[cfg(windows)]
 mod hotkeys;
 #[cfg(windows)]
+mod lyric_view;
+#[cfg(windows)]
 mod lyrics_provider;
 #[cfg(windows)]
 mod media;
@@ -184,6 +186,7 @@ fn check(trace_motion: bool) -> windows::core::Result<()> {
     frame_clock::check()?;
     draw::check()?;
     draw::check_control_art()?;
+    lyric_view::check()?;
     controls::check_seek()?;
     shelf_ui::check_search()?;
     reminder_dialog::check_template()?;

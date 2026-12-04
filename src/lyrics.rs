@@ -61,6 +61,14 @@ pub struct Lyrics {
     offset_ticks: i64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Context<'a> {
+    pub index: Option<usize>,
+    pub previous: Option<&'a str>,
+    pub current: Option<&'a str>,
+    pub next: Option<&'a str>,
+}
+
 pub fn panel_text(
     line: Option<&str>,
     has_track: bool,
@@ -84,6 +92,25 @@ pub fn panel_text(
 }
 
 impl Lyrics {
+    pub fn context_with_timing(&self, ticks: u64, timing: Timing) -> Context<'_> {
+        let position = i128::from(ticks)
+            + i128::from(self.offset_ticks)
+            + i128::from(timing.milliseconds()) * 10_000;
+        let end = self
+            .lines
+            .partition_point(|(time, _)| i128::from(*time) <= position);
+        let index = end.checked_sub(1);
+        fn text(line: &(u64, String)) -> Option<&str> {
+            (!line.1.is_empty()).then_some(line.1.as_str())
+        }
+        Context {
+            index,
+            previous: index.and_then(|i| self.lines[..i].iter().rev().find_map(text)),
+            current: index.and_then(|i| text(&self.lines[i])),
+            next: self.lines[end..].iter().find_map(text),
+        }
+    }
+
     pub fn parse(lrc: &str) -> Option<Self> {
         if lrc.len() > 512 * 1024 {
             return None;
@@ -141,8 +168,17 @@ impl Lyrics {
             return None;
         }
         lines.sort_by_key(|(time, _)| *time);
+        // The last entry at a timestamp is already the current-line contract.
+        let mut distinct: Vec<(u64, String)> = Vec::with_capacity(lines.len());
+        for line in lines {
+            if let Some(last) = distinct.last_mut().filter(|last| last.0 == line.0) {
+                *last = line;
+            } else {
+                distinct.push(line);
+            }
+        }
         Some(Self {
-            lines,
+            lines: distinct,
             offset_ticks: offset_ticks.unwrap_or(0),
         })
     }
@@ -150,17 +186,7 @@ impl Lyrics {
         self.current_with_timing(ticks, Timing::default())
     }
     pub fn current_with_timing(&self, ticks: u64, timing: Timing) -> Option<&str> {
-        // Keep signed time until lookup so offsets compose without collapsing lines at zero.
-        let position = i128::from(ticks)
-            + i128::from(self.offset_ticks)
-            + i128::from(timing.milliseconds()) * 10_000;
-        let i = self
-            .lines
-            .partition_point(|(time, _)| i128::from(*time) <= position);
-        self.lines
-            .get(i.checked_sub(1)?)
-            .map(|(_, text)| text.as_str())
-            .filter(|text| !text.is_empty())
+        self.context_with_timing(ticks, timing).current
     }
 }
 fn timestamp(value: &str) -> Option<u64> {

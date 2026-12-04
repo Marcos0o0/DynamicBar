@@ -464,7 +464,16 @@ pub fn render(folder: &Path) -> Result<()> {
                         !compact,
                         true,
                         view != View::Music,
-                        Some(lyric_panel),
+                        Some(crate::lyric_view::Content {
+                            track: 1,
+                            context: dynamicbar_native_preview::lyrics::Context {
+                                index: lyric.map(|_| 1),
+                                previous: lyric.map(|_| "Una idea que sigue sonando"),
+                                current: lyric,
+                                next: lyric.map(|_| "Y el día vuelve a empezar"),
+                            },
+                            fallback: lyric_panel,
+                        }),
                         false,
                     );
                     let activity =
@@ -567,17 +576,6 @@ pub fn render(folder: &Path) -> Result<()> {
                         shelf_has_query: shelf.has_query(),
                         shelf_view: shelf.view,
                         lyric_line: lyric,
-                        lyric_status: if scene == "music-lyrics-loading" {
-                            "Buscando letra"
-                        } else if scene == "music-lyrics-retry" {
-                            "Reintento pendiente"
-                        } else if scene == "music-lyrics-unavailable" {
-                            "Letra no disponible"
-                        } else if data.track.is_some() {
-                            "Sincronizada · LRCLIB"
-                        } else {
-                            "Esperando reproducción"
-                        },
                         reminder_alert: if scene == "compact-volume-alert" {
                             Some("Revisar lo guardado")
                         } else {

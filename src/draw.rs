@@ -221,10 +221,11 @@ struct TextKey {
     size: i32,
     ink: u32,
     centered: bool,
+    wrapped: bool,
 }
 struct TextPainter {
     renderer: Renderer,
-    formats: VecDeque<(i32, bool, IDWriteTextFormat)>,
+    formats: VecDeque<(i32, bool, bool, IDWriteTextFormat)>,
     cache: VecDeque<(TextKey, Surface)>,
 }
 thread_local! {
@@ -294,6 +295,22 @@ fn present_control(surface: &Surface, dc: HDC, area: RECT, paint: impl FnOnce(HD
 
 /// Keep native control names and behavior; only their visible text uses DirectWrite.
 pub fn paint_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32, centered: bool) -> bool {
+    paint_text_layout(dc, area, text, size, ink, centered, false)
+}
+
+pub fn paint_lyric_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32) -> bool {
+    paint_text_layout(dc, area, text, size, ink, false, true)
+}
+
+fn paint_text_layout(
+    dc: HDC,
+    area: RECT,
+    text: &str,
+    size: i32,
+    ink: u32,
+    centered: bool,
+    wrapped: bool,
+) -> bool {
     let (width, height) = (area.right - area.left, area.bottom - area.top);
     if text.is_empty() || width <= 0 || height <= 0 {
         return true;
@@ -317,6 +334,7 @@ pub fn paint_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32, centered
                 && key.size == size
                 && key.ink == ink
                 && key.centered == centered
+                && key.wrapped == wrapped
                 && key.text == text
         }) {
             index
@@ -324,7 +342,7 @@ pub fn paint_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32, centered
             let format_index = if let Some(index) = painter
                 .formats
                 .iter()
-                .position(|(s, c, _)| *s == size && *c == centered)
+                .position(|(s, c, w, _)| *s == size && *c == centered && *w == wrapped)
             {
                 index
             } else {
@@ -340,10 +358,26 @@ pub fn paint_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32, centered
                 {
                     return false;
                 }
+                if wrapped && unsafe { format.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP) }.is_err()
+                {
+                    return false;
+                }
+                if wrapped
+                    && unsafe {
+                        format.SetLineSpacing(
+                            DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                            (size as f32 * 1.2).floor(),
+                            size as f32 * 0.95,
+                        )
+                    }
+                    .is_err()
+                {
+                    return false;
+                }
                 if painter.formats.len() == 16 {
                     painter.formats.pop_front();
                 }
-                painter.formats.push_back((size, centered, format));
+                painter.formats.push_back((size, centered, wrapped, format));
                 painter.formats.len() - 1
             };
             let Ok(surface) = Surface::new(width, height) else {
@@ -371,7 +405,7 @@ pub fn paint_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32, centered
                 renderer.text(
                     text,
                     rect(0.0, 0.0, width as f32, height as f32),
-                    &painter.formats[format_index].2,
+                    &painter.formats[format_index].3,
                     ink,
                 );
                 if renderer.canvas.EndDraw(None, None).is_err() {
@@ -389,6 +423,7 @@ pub fn paint_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32, centered
                     size,
                     ink,
                     centered,
+                    wrapped,
                 },
                 surface,
             ));
@@ -536,7 +571,6 @@ pub struct Frame<'a> {
     pub shelf_has_query: bool,
     pub shelf_view: dynamicbar_native_preview::shelf::View,
     pub lyric_line: Option<&'a str>,
-    pub lyric_status: &'a str,
     pub reminder_alert: Option<&'a str>,
     pub reminder_count: usize,
     pub seek_preview: Option<u64>,
@@ -1467,14 +1501,6 @@ impl Renderer {
             &self.label,
             INK,
         );
-        if frame.lyric_line.is_none() {
-            self.text(
-                frame.lyric_status,
-                rect(140.0, 274.0, width - 40.0, 292.0),
-                &self.small,
-                MUTED,
-            );
-        }
     }
 
     fn input_surface(&self, edges: D2D_RECT_F, radius: f32, focused: bool) {
@@ -1911,7 +1937,6 @@ pub fn check() -> Result<()> {
         shelf_has_query: false,
         shelf_view: Default::default(),
         lyric_line: None,
-        lyric_status: "Sin letra sincronizada",
         reminder_alert: None,
         reminder_count: 0,
         seek_preview: None,
@@ -1956,7 +1981,6 @@ pub fn check() -> Result<()> {
             shelf_has_query: false,
             shelf_view: Default::default(),
             lyric_line: Some("Línea sintética de prueba para la barra"),
-            lyric_status: "Demostración",
             reminder_alert: None,
             reminder_count: 0,
             seek_preview: None,

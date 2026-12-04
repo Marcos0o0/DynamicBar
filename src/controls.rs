@@ -62,8 +62,8 @@ pub struct Controls {
     volume_label: HWND,
     pub volume: HWND,
     pub seek: HWND,
-    scratch_label: HWND,
     pub scratch: HWND,
+    lyric_view: Option<crate::lyric_view::View>,
     pub source: HWND,
     pub quick: HWND,
     pub activity: HWND,
@@ -148,12 +148,6 @@ impl Controls {
                 Some(LPARAM(1000 << 16)),
             );
             SendMessageW(controls.seek, TBM_SETPAGESIZE, None, Some(LPARAM(50)));
-            controls.scratch_label = control(
-                w!("STATIC"),
-                w!("Letra actual"),
-                WINDOW_STYLE::default(),
-                107,
-            )?;
             controls.scratch = control(
                 w!("EDIT"),
                 PCWSTR::null(),
@@ -162,6 +156,7 @@ impl Controls {
             )?;
             text_shortcuts(controls.scratch)?;
             buffer_native(controls.scratch)?;
+            controls.lyric_view = Some(crate::lyric_view::View::attach(controls.scratch)?);
             let _ = SendMessageW(
                 controls.volume,
                 TBM_SETRANGE,
@@ -169,16 +164,14 @@ impl Controls {
                 Some(LPARAM(100 << 16)),
             );
             let _ = SendMessageW(controls.volume, TBM_SETPAGESIZE, None, Some(LPARAM(5)));
-            let _ = SendMessageW(controls.scratch, EM_SETLIMITTEXT, Some(WPARAM(2000)), None);
+            let _ = SendMessageW(controls.scratch, EM_SETLIMITTEXT, Some(WPARAM(8192)), None);
             let _ = SendMessageW(
                 controls.scratch,
                 EM_SETCUEBANNER,
                 Some(WPARAM(0)),
                 Some(LPARAM(w!("Sin línea actual").0 as isize)),
             );
-            for label in [controls.volume_label, controls.scratch_label] {
-                style_label(label)?;
-            }
+            style_label(controls.volume_label)?;
             BRUSHES.set((
                 CreateSolidBrush(rgb(BACK)),
                 CreateSolidBrush(rgb(FIELD)),
@@ -207,7 +200,7 @@ impl Controls {
             for (id, name) in [
                 (SEEK_CONTROL as i32, "Posición de la canción"),
                 (VOLUME_CONTROL as i32, "Volumen del PC"),
-                (108, "Letra actual"),
+                (108, "Letra sincronizada: anterior, actual y siguiente"),
             ] {
                 let _ = crate::dialog_theme::accessible_name(parent, id, name);
             }
@@ -312,9 +305,9 @@ impl Controls {
         }
         place(
             self.activity,
-            px(238),
-            263,
-            (width - px(490)).clamp(px(70), px(94)),
+            px(222),
+            302,
+            (right - px(232)).max(px(54)),
             28,
         );
         place(self.buttons[1], px(40), 296, px(40), 40);
@@ -329,8 +322,7 @@ impl Controls {
             width - right - px(146),
             30,
         );
-        place(self.scratch_label, px(40), 209, px(90), 22);
-        place(self.scratch, px(140), 207, width - px(180), 77);
+        place(self.scratch, px(40), 200, width - px(80), 88);
         if width < px(560) || height < px(348) {
             for handle in self.handles().into_iter().skip(1) {
                 visibility(handle, false);
@@ -344,7 +336,7 @@ impl Controls {
         full: bool,
         fit: bool,
         shelf: bool,
-        lyric_line: Option<&str>,
+        lyric: Option<crate::lyric_view::Content<'_>>,
         seeking: bool,
     ) {
         let expanded = full;
@@ -399,23 +391,19 @@ impl Controls {
             self.seek,
             full && fit && snapshot_track.and_then(|t| t.seek_target()).is_some(),
         );
-        visibility(self.scratch_label, full && fit);
         visibility(self.scratch, full && fit);
-        let line = dynamicbar_native_preview::lyrics::panel_text(
-            lyric_line,
-            snapshot_track.is_some(),
-            false,
-            false,
-            false,
-        );
-        let mut existing = [0u16; 2049];
-        let len = unsafe { GetWindowTextW(self.scratch, &mut existing) }.max(0) as usize;
-        if String::from_utf16_lossy(&existing[..len]) != line {
-            let text: Vec<_> = line.encode_utf16().chain(Some(0)).collect();
-            unsafe {
-                let _ = SetWindowTextW(self.scratch, PCWSTR(text.as_ptr()));
-                let _ = InvalidateRect(Some(self.scratch), None, true);
-            }
+        if let Some(view) = &self.lyric_view {
+            let fallback = dynamicbar_native_preview::lyrics::panel_text(
+                None,
+                snapshot_track.is_some(),
+                false,
+                false,
+                false,
+            );
+            view.update(
+                lyric.unwrap_or_else(|| crate::lyric_view::Content::single(fallback)),
+                full && fit && !seeking && !REDUCED_MOTION.get() && !CAPTURE_ONLY.get(),
+            );
         }
         if full && fit {
             unsafe {
@@ -586,7 +574,7 @@ impl Controls {
         visibility(self.activity, show);
     }
 
-    pub(crate) fn handles(&self) -> [HWND; 16] {
+    pub(crate) fn handles(&self) -> [HWND; 15] {
         let [collapse, previous, play, next] = self.buttons;
         [
             collapse,
@@ -595,7 +583,6 @@ impl Controls {
             next,
             self.volume_label,
             self.volume,
-            self.scratch_label,
             self.scratch,
             self.source,
             self.seek,
@@ -606,6 +593,20 @@ impl Controls {
             self.notices,
             self.system,
         ]
+    }
+
+    pub fn lyrics_animating(&self) -> bool {
+        self.lyric_view.as_ref().is_some_and(|view| view.active())
+    }
+    pub fn advance_lyrics(&self, now: std::time::Instant) -> bool {
+        self.lyric_view
+            .as_ref()
+            .is_some_and(|view| view.advance(now))
+    }
+    pub fn stop_lyrics(&self) {
+        if let Some(view) = &self.lyric_view {
+            view.stop();
+        }
     }
 
     pub fn select_view(&self, view: crate::panel::View) {
@@ -1971,7 +1972,11 @@ pub fn check_seek() -> Result<()> {
                 VOLUME_CONTROL as i32,
                 "Volumen del PC",
             )?;
-            crate::dialog_theme::check_accessible_name(parent, 108, "Letra actual")?;
+            crate::dialog_theme::check_accessible_name(
+                parent,
+                108,
+                "Letra sincronizada: anterior, actual y siguiente",
+            )?;
             let mut data = Snapshot::demo();
             for dpi in [96, 120, 144] {
                 let _ = SetWindowPos(
@@ -2226,7 +2231,8 @@ pub fn check_seek() -> Result<()> {
             assert_eq!(lyric_background.0, GetStockObject(NULL_BRUSH).0 as isize);
             assert_eq!(GetBkMode(target.dc), TRANSPARENT.0 as i32);
             assert_eq!(GetPixel(target.dc, 4, 4), COLORREF(0x00463729));
-            for label in [controls.volume_label, controls.scratch_label] {
+            {
+                let label = controls.volume_label;
                 assert_eq!(
                     control_color(label, target.dc).0,
                     GetStockObject(NULL_BRUSH).0 as isize
