@@ -208,6 +208,10 @@ pub fn render(folder: &Path) -> Result<()> {
                     "shelf-unavailable",
                     "compact",
                     "compact-metadata",
+                    "compact-copy-text",
+                    "compact-copy-text-idle",
+                    "compact-copy-image",
+                    "compact-small-copy",
                     "compact-idle",
                     "compact-volume",
                     "compact-volume-idle",
@@ -361,7 +365,8 @@ pub fn render(folder: &Path) -> Result<()> {
                                 data.track.is_some()
                                     || timer.phase
                                         != dynamicbar_native_preview::countdown::Phase::Idle
-                                    || pending > 0,
+                                    || pending > 0
+                                    || scene.contains("copy"),
                             ),
                             40,
                         )
@@ -550,6 +555,17 @@ pub fn render(folder: &Path) -> Result<()> {
                             _ => None,
                         },
                         notification_count: usize::from(scene.contains("notice")),
+                        copy_feedback: match scene {
+                            "compact-copy-text"
+                            | "compact-copy-text-idle"
+                            | "compact-small-copy" => {
+                                Some(dynamicbar_native_preview::feedback::CopyKind::Text)
+                            }
+                            "compact-copy-image" => {
+                                Some(dynamicbar_native_preview::feedback::CopyKind::Image)
+                            }
+                            _ => None,
+                        },
                         concentration: scene.contains("quiet"),
                         shelf_unavailable: shelf.store.is_none(),
                         countdown_label: timer_label.as_deref(),

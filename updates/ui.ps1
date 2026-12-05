@@ -109,6 +109,9 @@ function Save-Key([string]$key) {
     } finally { [Array]::Clear($bytes, 0, $bytes.Length) }
 }
 function Validate-App([string]$path, [string]$expectedVersion = '') {
+    $diagnostic = New-AppDiagnostic $path
+    try {
+    $path = $diagnostic.Path
     $status.Text = 'Comprobando la nueva app antes de instalar...'
     $info = [Diagnostics.ProcessStartInfo]::new($path, '--self-check')
     $info.UseShellExecute = $false; $info.CreateNoWindow = $true
@@ -120,6 +123,7 @@ function Validate-App([string]$path, [string]$expectedVersion = '') {
             if ($script:cancelled -or [DateTime]::UtcNow -gt $end) {
                 # Only the self-check process started here; never the user's app.
                 $process.Kill()
+                $process.WaitForExit()
                 throw 'No se pudo completar la comprobacion. No se reemplazo la app.'
             }
             Start-Sleep -Milliseconds 30
@@ -129,6 +133,7 @@ function Validate-App([string]$path, [string]$expectedVersion = '') {
     if ($expectedVersion -and (Read-AppVersion $path) -cne $expectedVersion) {
         throw 'La version del ejecutable no coincide con el anuncio. No se reemplazo la app.'
     }
+    } finally { Remove-AppDiagnostic $diagnostic }
 }
 function Wait-AppExit {
     Assert-UpdateActive
@@ -155,19 +160,12 @@ function Wait-AppExit {
     Assert-UpdateActive
 }
 function Read-AppVersion([string]$path) {
-    $info = [Diagnostics.ProcessStartInfo]::new($path, '--version')
-    $info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardOutput = $true
-    $process = [Diagnostics.Process]::Start($info)
-    try {
-        if (!$process.WaitForExit(5000)) { $process.Kill(); throw 'No se pudo comprobar la version instalada.' }
-        $version = $process.StandardOutput.ReadToEnd().Trim()
-        if ($process.ExitCode -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'No se pudo comprobar la version instalada.' }
-        return $version
-    } finally { $process.Dispose() }
+    return Read-ExecutableVersion $path
 }
 function Install-App([string]$payload, $release) {
     Assert-UpdateActive
     if (!(Test-Payload $payload $release)) { throw 'La descarga no coincide con su huella. La app anterior se conserva.' }
+    Assert-CompatiblePackageIdentity $payload $target
     if ([IO.File]::Exists($target) -and (Test-NewerVersion (Read-AppVersion $target) $release.version)) {
         throw 'Ya tienes una version posterior instalada. No se permite bajar de version.'
     }
@@ -180,7 +178,9 @@ function Install-App([string]$payload, $release) {
     Assert-UpdateActive
     [IO.Directory]::CreateDirectory($installDir) | Out-Null
     Install-Payload $payload $target $release
+    $privacySnapshot=$null
     try {
+        if ($Mode -eq 'Install') { $privacySnapshot=Set-LyricsPreference (Split-Path $profileLock -Parent) $lyricsChoice.Checked }
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'DynamicBar nativo.lnk'))
         $shortcut.TargetPath = $target
@@ -190,8 +190,9 @@ function Install-App([string]$payload, $release) {
         Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null
     } catch {
         if ([IO.File]::Exists($target + '.previous')) {
+            if ($null -ne $privacySnapshot) { Restore-LyricsPreference $privacySnapshot }
             Restore-Previous $target
-            Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null
+            if ($Mode -ne 'Install' -or $lyricsChoice.Checked) { Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null }
         }
         throw 'No se pudo abrir la nueva version. Se recupero la anterior si habia una copia instalada.'
     }
@@ -268,6 +269,31 @@ public static class NativeUpdateExit {
     $close = [Windows.Forms.Button]::new(); $close.Text = 'Cerrar'
     $close.SetBounds(338, 273, 116, 34)
     $form.Controls.AddRange(@($heading,$versionLabel,$keyLabel,$keyBox,$status,$progress,$check,$action,$close))
+    if ($Mode -eq 'Install') {
+        $form.ClientSize=[Drawing.Size]::new(480,505)
+        $policy=[Windows.Forms.TextBox]::new()
+        $policy.Multiline=$true; $policy.ReadOnly=$true; $policy.ScrollBars='Vertical'
+        $policy.SetBounds(24,94,430,200)
+        $policy.Text=@'
+PRIVACIDAD DE DYNAMICBAR
+
+La app guarda Bandeja, recordatorios y ajustes en este equipo. Copias y Avisos requieren activacion expresa y mantienen un historial de sesion; ese contenido no se envia a DynamicBar ni a LRCLIB.
+
+Si permites las letras, LRCLIB recibe titulo, artista y duracion de la cancion para buscarlas. Tambien recibe la IP y los datos normales de HTTPS, con nombre/version de la app y URL de contacto. No necesita tu cuenta de musica. Desmarca la opcion inferior para evitar estas consultas; puedes cambiarla despues en Ajustes. Una consulta ya enviada puede terminar al desactivar.
+
+Las actualizaciones se buscan manualmente en el canal privado de Cloudflare. La clave de beta se guarda cifrada para tu usuario de Windows. Abrir archivos o enlaces los entrega a Windows y a la aplicacion asociada.
+
+Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRIVACY.md
+'@
+        $lyricsChoice=[Windows.Forms.CheckBox]::new()
+        $lyricsChoice.Text='Permitir consultas de letras a LRCLIB'
+        $lyricsChoice.SetBounds(24,306,430,24)
+        $lyricsChoice.Checked=(Get-LyricsPreference (Split-Path $profileLock -Parent)).Enabled
+        $status.SetBounds(24,344,430,70)
+        $progress.SetBounds(24,422,430,6)
+        $check.SetBounds(24,453,90,34);$action.SetBounds(124,453,204,34);$close.SetBounds(338,453,116,34)
+        $form.Controls.AddRange(@($policy,$lyricsChoice))
+    }
     if ($Mode -eq 'Install') { $keyBox.Visible = $false; $keyLabel.Visible = $false; $check.Visible = $false }
     $savedKey = Join-Path $stateDir 'access.bin'
     if ([IO.File]::Exists($savedKey)) {

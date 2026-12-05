@@ -31,6 +31,20 @@ jobs:
         run: cargo +1.97.1 clippy --locked --all-targets -- -D warnings
       - name: Build executable
         run: cargo +1.97.1 build --locked --release
+      - name: Test identity packaging without registering or signing
+        shell: powershell
+        run: ./tests/notification-package.test.ps1 -Binary ./target/release/dynamicbar-native-preview.exe
+      - name: Test updater identity compatibility
+        shell: powershell
+        run: ./tests/updates.test.ps1
+      - name: Test installation privacy and signing metadata
+        shell: powershell
+        run: |
+          ./tests/installer-privacy.test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cargo=Get-Content Cargo.toml -Raw
+          if ($cargo -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Missing version' }
+          ./tests/signing-metadata.test.ps1 -Binary ./target/release/dynamicbar-native-preview.exe -ExpectedVersion $Matches[1]
       - name: Prepare unsigned package
         run: ./package-release.ps1 -SkipBuild -Notes "Unsigned open-source CI build. No signing or channel publication."
       - name: Store unsigned build

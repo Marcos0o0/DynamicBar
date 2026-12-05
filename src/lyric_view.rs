@@ -281,7 +281,7 @@ impl State {
         };
         if self.text.active {
             let glyphs = clear(width, height)?;
-            if !paint_lyric_text(glyphs.dc, area(20, 64), &self.text.current, px(18), INK) {
+            if !paint_lyric_text(glyphs.dc, area(66, 118), &self.text.current, px(21), INK) {
                 return Err(windows::core::Error::from_thread());
             }
             let glow = soft_glow(&glyphs, px(3).max(1))?;
@@ -290,7 +290,7 @@ impl State {
         } else {
             paint_lyric_text(
                 image.dc,
-                area(20, 64),
+                area(66, 118),
                 &self.text.current,
                 px(16),
                 crate::draw::MUTED,
@@ -298,7 +298,7 @@ impl State {
         }
         paint_text(
             image.dc,
-            area(0, 20),
+            area(28, 50),
             &self.text.previous,
             px(14),
             0x92949f,
@@ -306,7 +306,7 @@ impl State {
         );
         paint_text(
             image.dc,
-            area(64, 84),
+            area(140, 162),
             &self.text.next,
             px(14),
             0x92949f,
@@ -485,19 +485,19 @@ pub fn check() -> Result<()> {
             false,
             now,
         );
-        state.prepare(px(504), px(88), dpi).unwrap();
+        state.prepare(px(318), px(180), dpi).unwrap();
         let old = image(&state, now);
-        for (top, bottom) in [(0, 20), (20, 64), (64, 84)] {
+        for (top, bottom) in [(28, 50), (66, 118), (140, 162)] {
             assert!(
                 (px(top)..px(bottom))
-                    .any(|y| (0..px(504)).any(|x| old[((y * px(504) + x) * 4 + 3) as usize] > 0)),
+                    .any(|y| (0..px(318)).any(|x| old[((y * px(318) + x) * 4 + 3) as usize] > 0)),
                 "A lyric row must contain rendered text at {dpi} DPI"
             );
         }
-        for (top, bottom) in [(24, 30), (56, 62)] {
+        for (top, bottom) in [(72, 80), (100, 110)] {
             assert!(
                 (px(top)..px(bottom))
-                    .any(|y| (0..px(504)).any(|x| old[((y * px(504) + x) * 4 + 3) as usize] > 80)),
+                    .any(|y| (0..px(318)).any(|x| old[((y * px(318) + x) * 4 + 3) as usize] > 80)),
                 "A long current lyric must use both text rows at {dpi} DPI"
             );
         }
@@ -515,7 +515,7 @@ pub fn check() -> Result<()> {
             now,
         );
         state.to = None;
-        state.prepare(px(504), px(88), dpi).unwrap();
+        state.prepare(px(318), px(180), dpi).unwrap();
         assert!(
             image(&state, now) == old,
             "The first fade frame must match the previous image at {dpi} DPI"

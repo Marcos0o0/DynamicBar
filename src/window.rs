@@ -74,6 +74,7 @@ const NOTICE_TIMER: usize = 12;
 const SNOOZE_TIMER: usize = 13;
 const POINTER_TIMER: usize = 14;
 const SYSTEM_TIMER: usize = 15;
+const COPY_FEEDBACK_TIMER: usize = 16;
 pub const PC_TOOLS_OPEN: u32 = WM_APP + 66;
 const HELP_OPEN: u32 = WM_APP + 64;
 const PC_HELP: u32 = 820;
@@ -281,6 +282,7 @@ struct App {
     countdown: dynamicbar_native_preview::countdown::Countdown,
     countdown_problem: bool,
     countdown_notice: Option<Instant>,
+    copy_feedback: dynamicbar_native_preview::feedback::CopyFeedback,
     hwnd: HWND,
     controls: Controls,
     renderer: Renderer,
@@ -384,7 +386,10 @@ impl App {
             .map_err(Error::from)?;
         let loaded_preferences = Preferences::load(profile);
         let preferences_problem = loaded_preferences.is_err();
-        let preferences = loaded_preferences.unwrap_or_default();
+        let preferences = loaded_preferences.unwrap_or_else(|_| Preferences {
+            lyrics_enabled: false,
+            ..Preferences::default()
+        });
         crate::controls::set_reduce_motion(
             preferences.effective_reduce_motion(prefers_reduced_motion()),
         );
@@ -417,6 +422,7 @@ impl App {
             countdown,
             countdown_problem,
             countdown_notice: None,
+            copy_feedback: Default::default(),
             hwnd,
             controls,
             renderer,
@@ -615,6 +621,7 @@ impl App {
             transition: None,
             notification_preview: None,
             notification_count: 0,
+            copy_feedback: None,
             concentration: self.preferences.concentration,
             countdown_label: None,
             countdown_notice: false,
@@ -764,6 +771,14 @@ impl App {
                 || self.countdown_notice.is_some(),
         );
         let (notice_count, notice_preview, notice_delay) = crate::notification_ui::summary();
+        let now = Instant::now();
+        if !self.allow_copy_feedback() || notice_preview.is_some() {
+            self.copy_feedback.dismiss();
+        }
+        let copy_feedback = self.copy_feedback.current(now);
+        if copy_feedback.is_none() {
+            self.clear_copy_feedback();
+        }
         unsafe {
             let _ = KillTimer(Some(self.hwnd), NOTICE_TIMER);
             if let Some(delay) = notice_delay {
@@ -795,7 +810,8 @@ impl App {
             self.data.track.is_some()
                 || self.reminder_count > 0
                 || self.countdown.phase != dynamicbar_native_preview::countdown::Phase::Idle
-                || notice_count > 0,
+                || notice_count > 0
+                || copy_feedback.is_some(),
             self.preferences.compact_size,
         );
         let dpi = self.dpi;
@@ -857,6 +873,7 @@ impl App {
                 .as_ref()
                 .map(|(app, title)| (app.as_str(), title.as_str())),
             notification_count: notice_count,
+            copy_feedback,
             concentration: self.preferences.concentration,
             shelf_unavailable: self.shelf.store.is_none(),
             countdown_label: countdown_label.as_deref(),
@@ -1140,6 +1157,7 @@ impl App {
 
     fn apply_preferences(&mut self, preferences: Preferences) {
         self.preferences = preferences;
+        self.update_lyrics();
         self.reduce_motion = preferences.effective_reduce_motion(prefers_reduced_motion());
         crate::controls::set_reduce_motion(self.reduce_motion);
         if self.reduce_motion {
@@ -1212,6 +1230,7 @@ impl App {
         self.fullscreen_hidden = hidden;
         self.clock();
         if hidden {
+            self.clear_copy_feedback();
             self.countdown_notice = None;
             crate::notification_ui::suppress(true);
             self.finish_position_drag(false);
@@ -1260,6 +1279,19 @@ impl App {
     }
 
     fn update_lyrics(&mut self) {
+        if !self.preferences.lyrics_enabled {
+            if let Some(worker) = &self.lyric_worker {
+                worker.cancel();
+            }
+            self.lyric_song = None;
+            self.lyrics = None;
+            self.lyric_line = None;
+            self.lyric_pending = false;
+            self.lyric_retry = Default::default();
+            self.lyric_status = "Consultas de letras desactivadas en Ajustes";
+            self.schedule_lyrics();
+            return;
+        }
         let song = self.data.track.as_ref().and_then(|track| {
             let clock = track.timeline.as_ref()?;
             let duration = (clock.position(Instant::now()).1 / 10_000_000) as u32;
@@ -1412,6 +1444,9 @@ impl App {
     }
 
     fn check_lyrics(&mut self) -> bool {
+        if !self.preferences.lyrics_enabled {
+            return false;
+        }
         let mut changed = false;
         if let Some((song, answer)) = self.lyric_worker.as_ref().and_then(|w| w.receive())
             && self.lyric_song.as_ref() == Some(&song)
@@ -1447,6 +1482,9 @@ impl App {
     }
 
     fn retry_lyrics(&mut self) {
+        if !self.preferences.lyrics_enabled {
+            return;
+        }
         if !self.lyric_pending
             && let (Some(song), Some(worker)) = (&self.lyric_song, &self.lyric_worker)
         {
@@ -1853,6 +1891,35 @@ impl App {
         } else if let Some(worker) = &self.worker {
             worker.select_source(source);
         }
+    }
+
+    fn allow_copy_feedback(&self) -> bool {
+        self.preferences
+            .allow_notice(self.target != 0.0 || self.motion.progress != 0.0)
+            && !self.fullscreen_hidden
+            && !self.volume_hud
+            && self.reminder_alert.is_none()
+            && self.countdown_notice.is_none()
+            && self.position_drag.is_none()
+            && !self.menu_active
+            && unsafe { IsWindowEnabled(self.hwnd) }.as_bool()
+    }
+
+    fn clear_copy_feedback(&mut self) {
+        self.copy_feedback.dismiss();
+        let _ = unsafe { KillTimer(Some(self.hwnd), COPY_FEEDBACK_TIMER) };
+    }
+
+    fn copied(&mut self, kind: dynamicbar_native_preview::feedback::CopyKind) {
+        let now = Instant::now();
+        self.copy_feedback
+            .notify(kind, now, self.allow_copy_feedback());
+        if let Some(delay) = self.copy_feedback.delay(now)
+            && unsafe { SetTimer(Some(self.hwnd), COPY_FEEDBACK_TIMER, delay, None) } == 0
+        {
+            self.copy_feedback.dismiss();
+        }
+        self.repaint();
     }
 
     fn clear_volume_hud(&mut self) {
@@ -4304,7 +4371,24 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         return LRESULT(0);
     }
     if message == WM_CLIPBOARDUPDATE {
-        crate::clipboard_ui::on_change(hwnd);
+        if let Some(kind) = crate::clipboard_ui::on_change(hwnd) {
+            APP.with(|slot| {
+                if let Ok(mut slot) = slot.try_borrow_mut()
+                    && let Some(app) = slot.as_mut()
+                {
+                    app.copied(kind);
+                }
+            });
+        }
+        return LRESULT(0);
+    }
+    if message == crate::clipboard_ui::CAPTURE_CHANGED_MESSAGE {
+        APP.with(|slot| {
+            if let Some(app) = slot.borrow_mut().as_mut() {
+                app.clear_copy_feedback();
+                app.repaint();
+            }
+        });
         return LRESULT(0);
     }
     if message == WM_MENUCHAR {
@@ -5120,6 +5204,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 },
                 COUNTDOWN_TIMER => {app.refresh_countdown();if !app.fullscreen_hidden {app.repaint();}}
                 NOTICE_TIMER => app.repaint(),
+                COPY_FEEDBACK_TIMER => {
+                    // Native timers can arrive just before the monotonic deadline.
+                    if let Some(delay)=app.copy_feedback.delay(Instant::now()) {
+                        unsafe { SetTimer(Some(hwnd),COPY_FEEDBACK_TIMER,delay,None); }
+                    } else {
+                        app.clear_copy_feedback();app.repaint();
+                    }
+                },
                 SNOOZE_TIMER => app.check_snooze(),
                 VISIBILITY_TIMER => app.refresh_visibility(),
                 HALO_TIMER => {
@@ -5977,6 +6069,52 @@ pub(crate) fn check_transition(
                 !app.interactive,
                 "Automation must never request foreground activation"
             );
+            assert!(app.allow_copy_feedback());
+            app.preferences.lyrics_enabled = false;
+            app.update_lyrics();
+            app.retry_lyrics();
+            assert!(app.lyric_song.is_none() && !app.lyric_pending && app.lyrics.is_none());
+            assert!(!app.check_lyrics());
+            app.preferences.lyrics_enabled = true;
+            app.update_lyrics();
+            for blocked in 0..7 {
+                app.preferences.concentration = blocked == 0;
+                app.volume_hud = blocked == 1;
+                app.reminder_alert = (blocked == 2).then(|| "Recordatorio sintético".into());
+                app.countdown_notice = (blocked == 3).then(Instant::now);
+                app.fullscreen_hidden = blocked == 4;
+                app.target = if blocked == 5 { 1.0 } else { 0.0 };
+                app.menu_active = blocked == 6;
+                assert!(
+                    !app.allow_copy_feedback(),
+                    "Copy feedback must yield to blocker {blocked}"
+                );
+            }
+            app.menu_active = false;
+            app.target = 0.0;
+            app.motion.snap(0.5);
+            assert!(
+                !app.allow_copy_feedback(),
+                "Copy feedback must not interrupt a closing panel"
+            );
+            app.motion.snap(0.0);
+            assert!(app.allow_copy_feedback());
+            app.copied(dynamicbar_native_preview::feedback::CopyKind::Text);
+            assert_eq!(app.target, 0.0, "Copying must not open the panel");
+            assert_eq!(app.view, View::Music, "Copying must not navigate");
+            assert_eq!(
+                app.copy_feedback.current(Instant::now()),
+                Some(dynamicbar_native_preview::feedback::CopyKind::Text)
+            );
+            app.set_suppressed(true);
+            assert!(app.copy_feedback.current(Instant::now()).is_none());
+            // Simulate returning without showing the hidden QA window.
+            app.fullscreen_hidden = false;
+            app.render()?;
+            assert!(
+                app.copy_feedback.current(Instant::now()).is_none(),
+                "Returning from a hidden window must not replay a copy"
+            );
             app.frame_clock = Some(crate::frame_clock::FrameClock::new()?);
             assert!(app.frame_at.is_none());
             assert!(app.schedule_frame(true));
@@ -6215,6 +6353,7 @@ pub(crate) fn check_transition(
                             )),
                             notification_preview: None,
                             notification_count: 0,
+                            copy_feedback: None,
                             concentration: false,
                             countdown_label: None,
                             countdown_notice: false,

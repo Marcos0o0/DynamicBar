@@ -290,7 +290,6 @@ impl Controls {
                 SWP_NOACTIVATE | SWP_NOZORDER,
             );
         };
-        let right = width / 2 + px(14);
         place(self.buttons[0], width - px(60), 14, px(24), 28);
         place(self.source, width - px(92), 14, px(24), 28);
         place(self.quick, width - px(128), 14, px(28), 28);
@@ -303,26 +302,14 @@ impl Controls {
             let (x, y, w, h) = view.navigation_bounds();
             place(handle, px(x), y, px(w), h);
         }
-        place(
-            self.activity,
-            px(222),
-            302,
-            (right - px(232)).max(px(54)),
-            28,
-        );
-        place(self.buttons[1], px(40), 296, px(40), 40);
-        place(self.buttons[2], px(96), 292, px(48), 48);
-        place(self.buttons[3], px(160), 296, px(40), 40);
-        place(self.seek, px(35), 158, width - px(70), 20);
-        place(self.volume_label, right, 307, px(68), 22);
-        place(
-            self.volume,
-            right + px(70),
-            300,
-            width - right - px(146),
-            30,
-        );
-        place(self.scratch, px(40), 200, width - px(80), 88);
+        place(self.activity, px(40), 307, width / 2 - px(124), 28);
+        place(self.buttons[1], width / 2 - px(76), 305, px(32), 32);
+        place(self.buttons[2], width / 2 - px(20), 301, px(40), 40);
+        place(self.buttons[3], width / 2 + px(44), 305, px(32), 32);
+        place(self.seek, px(75), 274, width - px(150), 20);
+        place(self.volume_label, width - px(200), 310, px(58), 22);
+        place(self.volume, width - px(140), 306, px(78), 30);
+        place(self.scratch, px(226), 72, width - px(266), 180);
         if width < px(560) || height < px(348) {
             for handle in self.handles().into_iter().skip(1) {
                 visibility(handle, false);
@@ -1989,6 +1976,25 @@ pub fn check_seek() -> Result<()> {
                     SWP_NOACTIVATE | SWP_NOZORDER,
                 );
                 controls.layout(scale(584, dpi), scale(352, dpi), dpi);
+                let bounds = |handle| -> Result<RECT> {
+                    let mut rect = RECT::default();
+                    GetWindowRect(handle, &mut rect)?;
+                    Ok(rect)
+                };
+                let lyric_bounds = bounds(controls.scratch)?;
+                let seek_bounds = bounds(controls.seek)?;
+                assert!(
+                    seek_bounds.top >= lyric_bounds.bottom,
+                    "The progress control must stay below the lyrics at {dpi} DPI"
+                );
+                assert!(
+                    bounds(controls.activity)?.right <= bounds(controls.buttons[1])?.left,
+                    "Activity must not overlap the centered transport at {dpi} DPI"
+                );
+                assert!(
+                    bounds(controls.volume_label)?.left >= bounds(controls.buttons[3])?.right,
+                    "Volume must not overlap the centered transport at {dpi} DPI"
+                );
                 for handle in controls.handles() {
                     let mut bounds = RECT::default();
                     GetWindowRect(handle, &mut bounds)?;

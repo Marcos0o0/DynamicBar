@@ -2,7 +2,11 @@
 
 Versión nativa de DynamicBar para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Barra para Windows x64 con música y letra sincronizada actual, temporizador/Pomodoro, Bandeja, recordatorios, Copias opcionales y controles del equipo. El código corresponde a la beta 0.3.0. Avisos externos de Windows no está disponible en la entrega EXE.
+Barra para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias opcionales y controles del equipo. Esta rama contiene cambios posteriores a la beta privada 0.3.0; la versión publicada conserva sus archivos originales. Avisos externos de Windows no está disponible en esa entrega EXE.
+
+Se prepara una variante con identidad de paquete y ubicación externa para habilitar Avisos conservando la instalación y el actualizador. Incluye rechazo de actualizaciones que perderían la identidad. El registro inicial sigue siendo separado y requiere un MSIX firmado de confianza; todavía no se anuncia recepción real validada. [Preparación, registro y límites](packaging/NOTIFICATIONS.md).
+
+El desarrollo incorpora distribución lateral de Música, confirmaciones de copia centradas, metadatos de producto/versión de Windows y elección de consultas a LRCLIB en instalación y Ajustes. No constituye una nueva release ni una firma concedida.
 
 ## Letras · cambio en desarrollo
 

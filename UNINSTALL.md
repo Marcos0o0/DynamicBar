@@ -2,6 +2,7 @@
 
 1. Si activaste Inicio con Windows, desactívalo primero desde el control de DynamicBar.
 2. Sal de DynamicBar desde su icono de bandeja y cierra también las demos.
+   Si registraste la candidata de identidad de notificaciones, retira primero el paquete exacto de tu usuario siguiendo [la guía de identidad](packaging/NOTIFICATIONS.md#retirada). No uses AllUsers ni elimines paquetes con comodines.
 3. Abre %LOCALAPPDATA%\Programs y elimina únicamente la carpeta DynamicBarNative.
 4. Abre la carpeta de programas del menú Inicio de tu usuario y elimina el acceso DynamicBar nativo.
 

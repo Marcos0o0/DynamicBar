@@ -18,6 +18,33 @@ fn fixture() -> PathBuf {
 }
 
 #[test]
+fn lyrics_network_choice_round_trips_and_migrates_without_changing_appearance() {
+    let root = fixture();
+    let mut value = Preferences {
+        lyrics_enabled: false,
+        ..Preferences::default()
+    };
+    value.save(&root).unwrap();
+    assert!(!Preferences::load(&root).unwrap().lyrics_enabled);
+    value.lyrics_enabled = true;
+    value.save(&root).unwrap();
+    assert!(Preferences::load(&root).unwrap().lyrics_enabled);
+    fs::write(root.join("preferences.db"), b"DBPREFS2\x03\x0d").unwrap();
+    let migrated = Preferences::load(&root).unwrap();
+    assert!(migrated.lyrics_enabled);
+    assert!(!migrated.glow_visible);
+    assert!(migrated.reduce_motion);
+    migrated.save(&root).unwrap();
+    assert_eq!(Preferences::load(&root).unwrap(), migrated);
+    assert!(
+        fs::read_dir(root.join("preferences-backups"))
+            .unwrap()
+            .any(|e| fs::read(e.unwrap().path()).unwrap() == b"DBPREFS2\x03\x0d")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn preferences_round_trip_all_combinations_and_keep_profiles_separate() {
     let root = fixture();
     let live = root.join("profile");
@@ -288,7 +315,7 @@ fn failed_legacy_backup_keeps_the_old_settings_and_current_saves_need_no_backup(
     fs::write(root.join("preferences.db"), legacy).unwrap();
     assert!(Preferences::default().save(&root).is_err());
     assert_eq!(fs::read(root.join("preferences.db")).unwrap(), legacy);
-    fs::write(root.join("preferences.db"), b"DBPREFS2\x03\x00").unwrap();
+    fs::write(root.join("preferences.db"), b"DBPREFS3\x03\x00\x01").unwrap();
     Preferences::default().save(&root).unwrap();
     assert_eq!(
         fs::read(root.join("preferences-backups")).unwrap(),

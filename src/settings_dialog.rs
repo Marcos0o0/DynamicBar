@@ -26,6 +26,7 @@ const SHOW_GLOW: i32 = 922;
 const REDUCE: i32 = 923;
 const ACCENT: i32 = 924;
 const PC_CONTROLS: i32 = 925;
+const LYRICS: i32 = 926;
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
 struct Context {
     initial: Preferences,
@@ -211,6 +212,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 (HOVER, context.initial.hover_preview),
                 (SHOW_GLOW, context.initial.glow_visible),
                 (REDUCE, context.initial.reduce_motion),
+                (LYRICS, context.initial.lyrics_enabled),
                 (
                     SIZE_SMALL,
                     context.initial.compact_size == CompactSize::Small,
@@ -271,6 +273,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 hover_preview: checked(hwnd, HOVER),
                 glow_visible: checked(hwnd, SHOW_GLOW),
                 reduce_motion: checked(hwnd, REDUCE),
+                lyrics_enabled: checked(hwnd, LYRICS),
                 ..(*context).initial
             };
             if next.save(&(*context).directory).is_err() {
@@ -503,29 +506,43 @@ fn template() -> Vec<u32> {
             PC_CONTROLS,
             "BUTTON",
             WS_TABSTOP.0,
-            [12, 276, 366, 20],
-            "Controles del PC y música…",
+            [204, 276, 174, 20],
+            "Controles del PC…",
         ),
-        (STATUS, "STATIC", 0, [12, 306, 366, 24], ""),
+        (
+            LYRICS,
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+            [12, 276, 174, 20],
+            "Consultar letras en LRCLIB",
+        ),
+        (
+            927,
+            "STATIC",
+            0,
+            [12, 300, 366, 18],
+            "Envía título, artista y duración a LRCLIB para buscar la letra.",
+        ),
+        (STATUS, "STATIC", 0, [12, 324, 366, 24], ""),
         (
             ACCENT,
             "BUTTON",
             WS_TABSTOP.0,
-            [12, 340, 174, 18],
+            [12, 358, 174, 18],
             "Acento: Carátula ▾",
         ),
         (
             IDOK.0,
             "BUTTON",
             WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
-            [230, 340, 70, 18],
+            [230, 358, 70, 18],
             "Guardar",
         ),
         (
             IDCANCEL.0,
             "BUTTON",
             WS_TABSTOP.0,
-            [308, 340, 70, 18],
+            [308, 358, 70, 18],
             "Cancelar",
         ),
     ];
@@ -540,7 +557,7 @@ fn template() -> Vec<u32> {
             | DS_CENTER as u32,
     );
     dword(&mut out, 0);
-    out.extend([items.len() as u16, 0, 0, 390, 368, 0, 0]);
+    out.extend([items.len() as u16, 0, 0, 390, 386, 0, 0]);
     text(&mut out, "DynamicBar · Ajustes");
     out.push(10);
     text(&mut out, "Segoe UI");
@@ -595,6 +612,7 @@ pub fn check() -> Result<()> {
             assert!(checked(hwnd, SIZE_MEDIUM) && !checked(hwnd, CONCENTRATION));
             assert!(checked(hwnd, HOVER));
             assert!(checked(hwnd, SHOW_GLOW) && !checked(hwnd, REDUCE));
+            assert!(checked(hwnd, LYRICS));
             let glow = GetDlgItem(Some(hwnd), GLOW)?;
             let hover = GetDlgItem(Some(hwnd), HOVER)?;
             SendMessageW(GetDlgItem(Some(hwnd), SHOW_GLOW)?, BM_CLICK, None, None);
@@ -646,11 +664,13 @@ pub fn check() -> Result<()> {
             SendMessageW(GetDlgItem(Some(hwnd), HIDE)?, BM_CLICK, None, None);
             assert!(checked(hwnd, HIDE));
             set_check(hwnd, GLOW, false);
+            set_check(hwnd, LYRICS, false);
             SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
             let saved = Preferences::load(&root)?;
             assert_eq!(context.result, Some(saved));
             assert!(saved.hide_fullscreen && saved.volume_wheel && !saved.glow_motion);
             assert!(saved.concentration);
+            assert!(!saved.lyrics_enabled);
             assert!(!saved.hover_preview);
             assert!(!saved.glow_visible && saved.reduce_motion);
             assert_eq!(saved.accent, Accent::Sand);
@@ -668,6 +688,7 @@ pub fn check() -> Result<()> {
             set_check(cancelled, CONCENTRATION, false);
             set_check(cancelled, SHOW_GLOW, true);
             set_check(cancelled, REDUCE, false);
+            set_check(cancelled, LYRICS, true);
             context.initial.accent = Accent::Ocean;
             accent_label(cancelled, Accent::Ocean);
             SendMessageW(

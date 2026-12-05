@@ -26,6 +26,10 @@ try {
     $before=[IO.File]::ReadAllText($manifest)
     & $pack -SkipBuild -Notes 'Synthetic private beta notes' | Out-Null
     Assert ([IO.File]::ReadAllText($manifest) -eq $before) 'Identical package was changed'
+    & $pack -SkipBuild -PreparedExecutable $source -Notes 'Synthetic private beta notes' | Out-Null
+    Assert ([IO.File]::ReadAllText($manifest) -eq $before) 'Prepared executable changed release metadata'
+    Reject { & $pack -PreparedExecutable $source }
+    Reject { & $pack -SkipBuild -PreparedExecutable (Join-Path $root 'missing.exe') }
     Reject { & $pack -SkipBuild -Notes ('x'*2001) }
     Assert ([IO.File]::ReadAllText($manifest) -eq $before) 'Invalid notes changed the existing manifest'
     Assert ((Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash -eq $hash) 'Invalid notes changed the payload'

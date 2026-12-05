@@ -528,6 +528,9 @@ pub struct Renderer {
     brush: ID2D1SolidColorBrush,
     small: IDWriteTextFormat,
     label: IDWriteTextFormat,
+    centered_small: IDWriteTextFormat,
+    centered_label: IDWriteTextFormat,
+    copy_text_widths: [f32; 2],
     heading: IDWriteTextFormat,
     track_heading: IDWriteTextFormat,
     time_heading: IDWriteTextFormat,
@@ -551,6 +554,7 @@ pub struct Frame<'a> {
     pub transition: Option<(u64, &'a Surface, f32, (f32, f32))>,
     pub notification_preview: Option<(&'a str, &'a str)>,
     pub notification_count: usize,
+    pub copy_feedback: Option<dynamicbar_native_preview::feedback::CopyKind>,
     pub concentration: bool,
     pub countdown_label: Option<&'a str>,
     pub countdown_notice: bool,
@@ -610,6 +614,21 @@ impl Renderer {
             let writer: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let small = format(&writer, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
             let label = format(&writer, 14.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            let centered_small = format(&writer, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            let centered_label = format(&writer, 14.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            centered_small.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            centered_label.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            let copy_width = |kind: dynamicbar_native_preview::feedback::CopyKind| -> Result<f32> {
+                let text: Vec<_> = kind.label().encode_utf16().collect();
+                let layout = writer.CreateTextLayout(&text, &label, 500.0, 32.0)?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut metrics)?;
+                Ok(metrics.width)
+            };
+            let copy_text_widths = [
+                copy_width(dynamicbar_native_preview::feedback::CopyKind::Text)?,
+                copy_width(dynamicbar_native_preview::feedback::CopyKind::Image)?,
+            ];
             let heading = format(&writer, 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
             let track_heading = format(&writer, 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
             let time_heading = format(&writer, 36.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
@@ -652,6 +671,9 @@ impl Renderer {
                 brush,
                 small,
                 label,
+                centered_small,
+                centered_label,
+                copy_text_widths,
                 heading,
                 track_heading,
                 time_heading,
@@ -1072,13 +1094,13 @@ impl Renderer {
             self.text(
                 app,
                 rect(33.0, 2.0, width - 33.0, 20.0),
-                &self.small,
+                &self.centered_small,
                 0xa2c8e5,
             );
             self.text(
                 title,
                 rect(33.0, 19.0, width - 33.0, 38.0),
-                &self.label,
+                &self.centered_label,
                 INK,
             );
             return;
@@ -1097,14 +1119,14 @@ impl Renderer {
                 };
                 self.text(
                     kind,
-                    rect(33.0, 2.0, width - 30.0, 20.0),
-                    &self.small,
+                    rect(33.0, 2.0, width - 33.0, 20.0),
+                    &self.centered_small,
                     0xf5bc70,
                 );
                 self.text(
                     value,
-                    rect(33.0, 19.0, width - 30.0, 38.0),
-                    &self.label,
+                    rect(33.0, 19.0, width - 33.0, 38.0),
+                    &self.centered_label,
                     INK,
                 );
                 return;
@@ -1115,14 +1137,14 @@ impl Renderer {
         if let Some(alert) = frame.reminder_alert {
             self.text(
                 "Recordatorio",
-                rect(33.0, 2.0, width - 36.0, 20.0),
-                &self.small,
+                rect(33.0, 2.0, width - 33.0, 20.0),
+                &self.centered_small,
                 0xf5bc70,
             );
             self.text(
                 alert,
-                rect(33.0, 19.0, width - 36.0, 37.0),
-                &self.label,
+                rect(33.0, 19.0, width - 33.0, 37.0),
+                &self.centered_label,
                 INK,
             );
             return;
@@ -1156,6 +1178,38 @@ impl Renderer {
                     3.0,
                     ACCENT,
                 );
+            }
+            return;
+        }
+        if let Some(copy) = frame.copy_feedback {
+            let text_width = self.copy_text_widths[match copy {
+                dynamicbar_native_preview::feedback::CopyKind::Text => 0,
+                dynamicbar_native_preview::feedback::CopyKind::Image => 1,
+            }];
+            let check_left = (width - text_width) / 2.0 - 18.0;
+            self.text(
+                copy.label(),
+                rect(38.0, 4.0, width - 38.0, 36.0),
+                &self.centered_label,
+                INK,
+            );
+            self.brush(0xb6d8c4, 1.0);
+            unsafe {
+                for (a, b) in [((0.0, 20.0), (4.0, 24.0)), ((4.0, 24.0), (11.0, 16.0))] {
+                    self.canvas.DrawLine(
+                        windows_numerics::Vector2 {
+                            X: check_left + a.0,
+                            Y: a.1,
+                        },
+                        windows_numerics::Vector2 {
+                            X: check_left + b.0,
+                            Y: b.1,
+                        },
+                        &self.brush,
+                        1.6,
+                        None,
+                    );
+                }
             }
             return;
         }
@@ -1435,40 +1489,43 @@ impl Renderer {
                     "Automático · Windows".into()
                 }
             });
-        self.text(
-            &source,
-            rect(156.0, 138.0, width - 40.0, 158.0),
-            &self.small,
-            MUTED,
-        );
-        self.art(40.0, 64.0, 96.0, frame.demo && frame.data.track.is_some());
+        if frame.countdown_label.is_none() && frame.reminder_count == 0 {
+            self.text(
+                &source,
+                rect(40.0, 311.0, width / 2.0 - 84.0, 331.0),
+                &self.small,
+                MUTED,
+            );
+        }
+        self.art(40.0, 64.0, 128.0, frame.demo && frame.data.track.is_some());
         if let Some(track) = &frame.data.track {
+            let title_height = self.music_title_height(&track.title);
             self.text(
                 &track.title,
-                rect(156.0, 62.0, width - 40.0, 112.0),
+                rect(40.0, 201.0, 208.0, 201.0 + title_height),
                 &self.track_heading,
                 INK,
             );
             self.text(
                 &track.artist,
-                rect(156.0, 114.0, width - 40.0, 136.0),
-                &self.label,
+                rect(40.0, 205.0 + title_height, 208.0, 225.0 + title_height),
+                &self.small,
                 MUTED,
             );
             if !frame.full || track.seek_target().is_none() {
-                self.progress(track, 40.0, 168.0, width - 40.0);
+                self.progress(track, 86.0, 283.0, width - 86.0);
             }
             if let Some(clock) = &track.timeline {
                 let (position, duration) = clock.position(std::time::Instant::now());
                 self.text(
                     &format_media_time(frame.seek_preview.unwrap_or(position)),
-                    rect(40.0, 180.0, 100.0, 200.0),
+                    rect(40.0, 274.0, 78.0, 294.0),
                     &self.small,
                     MUTED,
                 );
                 self.text(
                     &format_media_time(duration),
-                    rect(width - 84.0, 180.0, width - 40.0, 200.0),
+                    rect(width - 78.0, 274.0, width - 40.0, 294.0),
                     &self.small,
                     MUTED,
                 );
@@ -1476,13 +1533,13 @@ impl Renderer {
         } else {
             self.text(
                 "Tu música, aquí",
-                rect(156.0, 70.0, width - 40.0, 101.0),
-                &self.heading,
+                rect(40.0, 201.0, 208.0, 249.0),
+                &self.track_heading,
                 INK,
             );
             self.text(
-                "Abre tu reproductor para empezar",
-                rect(156.0, 104.0, width - 40.0, 126.0),
+                "Abre tu reproductor",
+                rect(40.0, 253.0, 208.0, 273.0),
                 &self.small,
                 MUTED,
             );
@@ -1497,10 +1554,21 @@ impl Renderer {
         };
         self.text(
             &volume,
-            rect(width - 72.0, 304.0, width - 32.0, 330.0),
-            &self.label,
+            rect(width - 64.0, 311.0, width - 32.0, 331.0),
+            &self.small,
             INK,
         );
+    }
+
+    fn music_title_height(&self, title: &str) -> f32 {
+        let text: Vec<_> = title.encode_utf16().collect();
+        unsafe {
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            self.writer
+                .CreateTextLayout(&text, &self.track_heading, 168.0, 48.0)
+                .and_then(|layout| layout.GetMetrics(&mut metrics))
+                .map_or(48.0, |_| metrics.height.clamp(24.0, 48.0))
+        }
     }
 
     fn input_surface(&self, edges: D2D_RECT_F, radius: f32, focused: bool) {
@@ -1917,6 +1985,7 @@ pub fn check() -> Result<()> {
         transition: None,
         notification_preview: None,
         notification_count: 0,
+        copy_feedback: None,
         concentration: false,
         countdown_label: None,
         countdown_notice: false,
@@ -1961,6 +2030,7 @@ pub fn check() -> Result<()> {
             transition: None,
             notification_preview: None,
             notification_count: 0,
+            copy_feedback: None,
             concentration: false,
             countdown_label: Some("Temporizador · 4:59"),
             countdown_notice: notice,

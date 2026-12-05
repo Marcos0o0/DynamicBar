@@ -1,7 +1,9 @@
-param([switch]$SkipBuild, [string]$Notes = 'Instalacion por usuario y actualizaciones desde DynamicBar.')
+param([switch]$SkipBuild, [string]$Notes = 'Instalacion por usuario y actualizaciones desde DynamicBar.', [string]$PreparedExecutable)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+. (Join-Path $root 'updates/core.ps1')
 if (!$SkipBuild) {
+    if ($PreparedExecutable) { throw 'Para empaquetar un ejecutable preparado utiliza -SkipBuild.' }
     Push-Location $root
     try { cargo build --locked --offline --release; if ($LASTEXITCODE) { throw 'La compilacion fallo.' } }
     finally { Pop-Location }
@@ -9,16 +11,10 @@ if (!$SkipBuild) {
 $cargo = Get-Content (Join-Path $root 'Cargo.toml') -Raw
 if ($cargo -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Falta una version numerica.' }
 $version = $matches[1]
-$source = Join-Path $root 'target\release\dynamicbar-native-preview.exe'
-$info = [Diagnostics.ProcessStartInfo]::new($source, '--version')
-$info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardOutput = $true
-$process = [Diagnostics.Process]::Start($info)
-try {
-    if (!$process.WaitForExit(5000)) { $process.Kill(); throw 'No se pudo comprobar la version del ejecutable.' }
-    if ($process.StandardOutput.ReadToEnd().Trim() -cne $version -or $process.ExitCode -ne 0) {
-        throw 'El ejecutable no corresponde a la version de Cargo.toml. Compila antes de empaquetar.'
-    }
-} finally { $process.Dispose() }
+$source = if ($PreparedExecutable) { (Resolve-Path -LiteralPath $PreparedExecutable).Path } else { Join-Path $root 'target\release\dynamicbar-native-preview.exe' }
+if ((Read-ExecutableVersion $source) -cne $version) {
+    throw 'El ejecutable no corresponde a la version de Cargo.toml. Compila antes de empaquetar.'
+}
 $output = Join-Path $root "release\$version"
 $name = "DynamicBar-Native-Windows-$version.exe"
 $destination = Join-Path $output $name
@@ -33,7 +29,6 @@ $manifest = [ordered]@{
     notes=$Notes
 }
 $json = $manifest | ConvertTo-Json
-. (Join-Path $root 'updates\core.ps1')
 Read-Release $json | Out-Null
 [IO.Directory]::CreateDirectory($output) | Out-Null
 [IO.File]::Copy($source, $destination, $true)

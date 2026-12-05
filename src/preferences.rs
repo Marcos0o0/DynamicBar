@@ -5,7 +5,8 @@ use std::{
     path::Path,
 };
 const MAGIC: &[u8; 8] = b"DBPREFS1";
-const CURRENT_MAGIC: &[u8; 8] = b"DBPREFS2";
+const APPEARANCE_MAGIC: &[u8; 8] = b"DBPREFS2";
+const CURRENT_MAGIC: &[u8; 8] = b"DBPREFS3";
 
 fn backup_legacy(directory: &Path, nonce: u128) -> io::Result<()> {
     let source = match File::open(directory.join("preferences.db")) {
@@ -14,13 +15,20 @@ fn backup_legacy(directory: &Path, nonce: u128) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let mut bytes = Vec::new();
-    source.take(10).read_to_end(&mut bytes)?;
-    if bytes.len() != 9 || bytes.get(..8) != Some(MAGIC) {
+    source.take(12).read_to_end(&mut bytes)?;
+    let version = if bytes.len() == 9 && bytes.get(..8) == Some(MAGIC) {
+        1
+    } else if bytes.len() == 10 && bytes.get(..8) == Some(APPEARANCE_MAGIC) {
+        2
+    } else {
         return Ok(());
-    }
+    };
     let backups = directory.join("preferences-backups");
     fs::create_dir_all(&backups)?;
-    let path = backups.join(format!("preferences-v1-{}-{nonce}.db", std::process::id()));
+    let path = backups.join(format!(
+        "preferences-v{version}-{}-{nonce}.db",
+        std::process::id()
+    ));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -93,6 +101,7 @@ pub struct Preferences {
     pub accent: Accent,
     pub glow_visible: bool,
     pub reduce_motion: bool,
+    pub lyrics_enabled: bool,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -106,6 +115,7 @@ impl Default for Preferences {
             accent: Accent::Automatic,
             glow_visible: true,
             reduce_motion: false,
+            lyrics_enabled: true,
         }
     }
 }
@@ -134,13 +144,15 @@ impl Preferences {
             Err(error) => return Err(error),
         };
         let mut bytes = Vec::new();
-        file.take(11).read_to_end(&mut bytes)?;
+        file.take(12).read_to_end(&mut bytes)?;
         let legacy = bytes.len() == 9 && bytes.get(..8) == Some(MAGIC);
-        let current = bytes.len() == 10 && bytes.get(..8) == Some(CURRENT_MAGIC);
-        if (!legacy && !current)
+        let appearance = bytes.len() == 10 && bytes.get(..8) == Some(APPEARANCE_MAGIC);
+        let current = bytes.len() == 11 && bytes.get(..8) == Some(CURRENT_MAGIC);
+        if (!legacy && !appearance && !current)
             || bytes[8] & !127 != 0
             || (bytes[8] >> 4) & 3 == 3
-            || current && bytes[9] & !15 != 0
+            || (appearance || current) && bytes[9] & !15 != 0
+            || current && bytes[10] > 1
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -170,6 +182,7 @@ impl Preferences {
             },
             glow_visible: legacy || bytes[9] & 4 == 0,
             reduce_motion: !legacy && bytes[9] & 8 != 0,
+            lyrics_enabled: !current || bytes[10] == 1,
         })
     }
     pub fn save(self, directory: &Path) -> io::Result<()> {
@@ -195,6 +208,7 @@ impl Preferences {
             file.write_all(&[(self.accent as u8)
                 | (u8::from(!self.glow_visible) << 2)
                 | (u8::from(self.reduce_motion) << 3)])?;
+            file.write_all(&[u8::from(self.lyrics_enabled)])?;
             file.sync_all()?;
             drop(file);
             fs::rename(&temporary, directory.join("preferences.db"))

@@ -33,6 +33,7 @@ pub const TEXT: &str = concat!(
     "Ctrl+Alt+D: abrir/replegar. Ctrl+Alt+G: capturar algo. Actívalos desde el icono.\n\n",
     "PRIVACIDAD Y AYUDA\n",
     "Copias y Avisos requieren activación explícita y usan historial de sesión. Guarda para conservar.\n",
+    "Con la captura de Copias activa, copiar texto o una imagen muestra una confirmación breve en la barra cerrada, sin enseñar el contenido. No abre el panel ni se guarda en Avisos. Concentración la silencia.\n",
     "Avisos necesita una instalación compatible: la versión portátil lo indica antes de pedir permiso. Las demás funciones siguen disponibles.\n",
     "Copias: Más reúne filtros, fijados, captura y limpieza. Combina búsqueda con Todo, Texto, Enlaces, Imágenes o Fijados. Deshacer recupera la última retirada hasta la siguiente captura aceptada.\n",
     "Copias y Avisos: Ctrl+F enfoca Buscar. Esc limpia primero la búsqueda; sin texto cierra el diálogo. Se encuentran vocales acentuadas sin escribir el acento; ñ sigue siendo distinta de n.\n",

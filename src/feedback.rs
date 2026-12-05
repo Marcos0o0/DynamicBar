@@ -1,3 +1,41 @@
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyKind {
+    Text,
+    Image,
+}
+impl CopyKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "Texto copiado",
+            Self::Image => "Imagen copiada",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct CopyFeedback {
+    active: Option<(CopyKind, Instant)>,
+}
+impl CopyFeedback {
+    pub fn notify(&mut self, kind: CopyKind, now: Instant, allowed: bool) {
+        self.active = allowed.then_some((kind, now));
+    }
+    pub fn dismiss(&mut self) {
+        self.active = None;
+    }
+    pub fn current(&self, now: Instant) -> Option<CopyKind> {
+        let (kind, at) = self.active?;
+        (now.saturating_duration_since(at) < Duration::from_secs(2)).then_some(kind)
+    }
+    pub fn delay(&self, now: Instant) -> Option<u32> {
+        let (_, at) = self.active?;
+        let left = Duration::from_secs(2).saturating_sub(now.saturating_duration_since(at));
+        (!left.is_zero()).then(|| (left.as_millis() + 1).clamp(10, 2000) as u32)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Transition {
     from: f32,
@@ -35,6 +73,41 @@ impl Transition {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn copy_confirmation_expires_and_a_new_copy_replaces_it_without_a_queue() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut feedback = CopyFeedback::default();
+        assert_eq!(feedback.current(now), None);
+        assert_eq!(feedback.delay(now), None);
+        feedback.notify(CopyKind::Text, now, true);
+        assert_eq!(feedback.current(now), Some(CopyKind::Text));
+        assert_eq!(feedback.delay(now), Some(2000));
+        feedback.notify(CopyKind::Image, now + Duration::from_secs(1), true);
+        assert_eq!(
+            feedback.current(now + Duration::from_secs(2)),
+            Some(CopyKind::Image)
+        );
+        assert_eq!(feedback.current(now + Duration::from_secs(3)), None);
+        assert_eq!(feedback.delay(now + Duration::from_secs(3)), None);
+        assert_eq!(CopyKind::Text.label(), "Texto copiado");
+        assert_eq!(CopyKind::Image.label(), "Imagen copiada");
+    }
+
+    #[test]
+    fn suppressed_or_dismissed_copy_confirmations_do_not_replay() {
+        let now = std::time::Instant::now();
+        let mut feedback = CopyFeedback::default();
+        feedback.notify(CopyKind::Text, now, false);
+        assert_eq!(feedback.current(now), None);
+        feedback.notify(CopyKind::Text, now, true);
+        feedback.notify(CopyKind::Image, now, false);
+        assert_eq!(feedback.current(now), None);
+        feedback.notify(CopyKind::Text, now, true);
+        feedback.dismiss();
+        assert_eq!(feedback.current(now), None);
+        assert_eq!(feedback.delay(now), None);
+    }
     #[test]
     fn reversal_starts_at_the_visible_value_and_settles() {
         let mut state = Transition::default();

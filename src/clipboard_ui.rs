@@ -40,6 +40,7 @@ const MORE: i32 = 969;
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
 pub const EMBED_SAVE_MESSAGE: u32 = WM_APP + 70;
 pub const EMBED_CLOSE_MESSAGE: u32 = WM_APP + 72;
+pub const CAPTURE_CHANGED_MESSAGE: u32 = WM_APP + 74;
 struct Context {
     owner: HWND,
     demo: bool,
@@ -708,13 +709,19 @@ fn choose_cleanup(hwnd: HWND, context: &Context) -> Option<(i32, Vec<(u64, u64)>
     }
 }
 
-pub fn on_change(owner: HWND) {
-    if !HISTORY.with(|h| h.borrow().enabled) {
-        return;
+pub fn capture_enabled() -> bool {
+    HISTORY.with(|h| h.borrow().enabled)
+}
+
+pub fn on_change(owner: HWND) -> Option<dynamicbar_native_preview::feedback::CopyKind> {
+    if !capture_enabled() {
+        return None;
     }
-    let value = unsafe { read_clipboard(owner) };
-    let Some(value) = value else {
-        return;
+    let value = unsafe { read_clipboard(owner) }?;
+    let kind = match &value {
+        Captured::Text(text) if text.trim().is_empty() => return None,
+        Captured::Text(_) => dynamicbar_native_preview::feedback::CopyKind::Text,
+        Captured::Image(_) => dynamicbar_native_preview::feedback::CopyKind::Image,
     };
     let accepted = HISTORY.with(|h| match value {
         Captured::Text(value) => h.borrow_mut().capture(&value),
@@ -732,6 +739,8 @@ pub fn on_change(owner: HWND) {
             };
         }
     });
+    // The copy succeeded even if the bounded history has no room to retain it.
+    Some(kind)
 }
 enum Captured {
     Text(String),
@@ -1088,6 +1097,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     return 1;
                 }
                 HISTORY.with(|h| h.borrow_mut().enabled = !enabled);
+                let _ = PostMessageW(
+                    Some(context.owner),
+                    CAPTURE_CHANGED_MESSAGE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
             }
             COPY => {
                 if context.demo {
@@ -1299,6 +1314,9 @@ fn template() -> Vec<u32> {
 }
 
 pub fn check() -> Result<()> {
+    assert!(!capture_enabled());
+    // Paused capture must return before attempting to open the real clipboard.
+    assert_eq!(on_change(HWND::default()), None);
     check_embedded()?;
     let _keyboard = crate::dialog_theme::check_keyboard();
     let template = template();
