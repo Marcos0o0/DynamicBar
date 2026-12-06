@@ -24,6 +24,9 @@ try {
     Assert ([IO.File]::ReadAllBytes($initial.Path)[10] -eq 6) 'Installer lost capture opt-outs'
     Set-LyricsPreference $root $true | Out-Null
     Assert ([IO.File]::ReadAllBytes($initial.Path)[10] -eq 7) 'Installer lost capture opt-outs when enabling lyrics'
+    [IO.File]::WriteAllBytes($initial.Path,([Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]3+[byte]48+[byte]7))
+    Set-LyricsPreference $root $false | Out-Null
+    Assert ([IO.File]::ReadAllBytes($initial.Path)[9] -eq 48) 'Installer lost corner rounding'
     [IO.File]::WriteAllBytes($initial.Path,[byte[]](1,2,3))
     $failed=$false
     try { Set-LyricsPreference $root $false | Out-Null } catch { $failed=$true }

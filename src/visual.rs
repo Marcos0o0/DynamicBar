@@ -2,9 +2,18 @@ pub const BASE: u32 = 0x0c0c0e;
 
 /// The top shoulders meet the display edge; the lower segment stays straight.
 pub fn bar_outline(width: f32, height: f32) -> Vec<(f32, f32)> {
+    bar_outline_rounded(width, height, 0)
+}
+pub fn bar_outline_rounded(width: f32, height: f32, rounding: u8) -> Vec<(f32, f32)> {
     let inset = 20.0_f32.min(width * 0.2);
     let shoulder = 24.0_f32.min(height * 0.45);
-    let radius = 20.0_f32.min(height * 0.25).min(width * 0.1);
+    let radius = match rounding {
+        1 => 0.0,
+        2 => 32.0_f32.min(height * 0.4),
+        3 => 44.0_f32.min(height * 0.5),
+        _ => 20.0_f32.min(height * 0.25).min(width * 0.1),
+    }
+    .min(((width - 2.0 * inset) / 2.0).max(0.0));
     let mut points = vec![(0.0, 0.0), (width, 0.0)];
     curve(
         &mut points,

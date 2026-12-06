@@ -63,12 +63,20 @@ impl Handoff {
             })
         }
     }
-    pub fn cover(&mut self, surface: &Surface, bounds: Bounds, dpi: u32, dock: Dock) -> Result<()> {
+    pub fn cover(
+        &mut self,
+        surface: &Surface,
+        bounds: Bounds,
+        dpi: u32,
+        dock: Dock,
+        rounding: u8,
+    ) -> Result<()> {
         unsafe {
             let points: Vec<_> = dock
-                .outline(
+                .outline_rounded(
                     bounds.width as f32 * 96.0 / dpi as f32,
                     bounds.height as f32 * 96.0 / dpi as f32,
+                    rounding,
                 )
                 .into_iter()
                 .map(|(x, y)| POINT {

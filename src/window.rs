@@ -670,6 +670,8 @@ impl App {
                 && self.current_dock() == Dock::Top
                 && self.data.track.as_ref().is_some_and(|t| t.playing),
         );
+        self.renderer
+            .set_corner_rounding(self.preferences.corner_rounding);
         self.renderer.set_mixer(self.mixer_active);
         let dock = self.current_dock();
         self.renderer.set_dock(dock);
@@ -888,6 +890,8 @@ impl App {
                 && self.current_dock() == Dock::Top
                 && self.data.track.as_ref().is_some_and(|t| t.playing),
         );
+        self.renderer
+            .set_corner_rounding(self.preferences.corner_rounding);
         self.renderer.set_mixer(self.mixer_active);
         self.renderer.set_glow_phase(self.glow_motion.seconds());
         self.renderer.set_accent(self.preferences.accent);
@@ -1118,14 +1122,21 @@ impl App {
             } else {
                 surface
             };
-            self.handoff.cover(completed, bounds, dpi, dock)?;
+            self.handoff.cover(
+                completed,
+                bounds,
+                dpi,
+                dock,
+                self.preferences.corner_rounding,
+            )?;
         }
         if full && new_geometry {
             unsafe {
                 let points: Vec<_> = dock
-                    .outline(
+                    .outline_rounded(
                         bounds.width as f32 * 96.0 / dpi as f32,
                         bounds.height as f32 * 96.0 / dpi as f32,
+                        self.preferences.corner_rounding,
                     )
                     .into_iter()
                     .map(|(x, y)| POINT {
@@ -1370,6 +1381,8 @@ impl App {
     }
 
     fn apply_preferences(&mut self, preferences: Preferences) {
+        self.layout = None;
+        self.transition_panel = None;
         self.preferences = preferences;
         self.configure_capture();
         self.update_lyrics();
@@ -6630,6 +6643,21 @@ fn check_ui_refinement(app: &mut App, folder: Option<&std::path::Path>) -> Resul
     app.fullscreen_hidden = false;
     app.select_view(View::Music);
     app.reduce_motion = false;
+    let rounding = app.preferences.corner_rounding;
+    for value in 0..=3 {
+        app.preferences.corner_rounding = value;
+        app.layout = None;
+        app.transition_panel = None;
+        app.render()?;
+        app.build_transition_panel()?;
+        if let Some(folder) = folder {
+            app.transition_panel
+                .as_ref()
+                .unwrap()
+                .save_bmp(&folder.join(format!("corners-{value}.bmp")))?;
+        }
+    }
+    app.preferences.corner_rounding = rounding;
     check_no_test_focus(app.hwnd);
     Ok(())
 }

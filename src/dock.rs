@@ -124,8 +124,11 @@ impl Dock {
     }
 
     pub fn outline(self, width: f32, height: f32) -> Vec<(f32, f32)> {
+        self.outline_rounded(width, height, 0)
+    }
+    pub fn outline_rounded(self, width: f32, height: f32, rounding: u8) -> Vec<(f32, f32)> {
         if self == Self::Top {
-            return crate::visual::bar_outline(width, height);
+            return crate::visual::bar_outline_rounded(width, height, rounding);
         }
         let inset = 20.0_f32.min(height * 0.2);
         let side_inset = inset.min(8.0);
@@ -141,7 +144,7 @@ impl Dock {
                 side_inset + (x - inset) * (height - 2.0 * side_inset) / (height - 2.0 * inset)
             }
         };
-        crate::visual::bar_outline(height, width)
+        crate::visual::bar_outline_rounded(height, width, rounding)
             .into_iter()
             .map(|(x, y)| (if self == Self::Left { y } else { width - y }, remap(x)))
             .collect()

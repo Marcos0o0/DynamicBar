@@ -104,6 +104,7 @@ pub struct Preferences {
     pub lyrics_enabled: bool,
     pub clipboard_enabled: bool,
     pub notifications_enabled: bool,
+    pub corner_rounding: u8,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -120,6 +121,7 @@ impl Default for Preferences {
             lyrics_enabled: true,
             clipboard_enabled: true,
             notifications_enabled: true,
+            corner_rounding: 0,
         }
     }
 }
@@ -155,7 +157,8 @@ impl Preferences {
         if (!legacy && !appearance && !current)
             || bytes[8] & !127 != 0
             || (bytes[8] >> 4) & 3 == 3
-            || (appearance || current) && bytes[9] & !15 != 0
+            || appearance && bytes[9] & !15 != 0
+            || current && bytes[9] & !63 != 0
             || current && bytes[10] > 7
         {
             return Err(io::Error::new(
@@ -184,6 +187,7 @@ impl Preferences {
                     _ => Accent::Automatic,
                 }
             },
+            corner_rounding: if current { (bytes[9] >> 4) & 3 } else { 0 },
             glow_visible: legacy || bytes[9] & 4 == 0,
             reduce_motion: !legacy && bytes[9] & 8 != 0,
             lyrics_enabled: !current || bytes[10] & 1 != 0,
@@ -213,7 +217,8 @@ impl Preferences {
                 | (u8::from(!self.hover_preview) << 6)])?;
             file.write_all(&[(self.accent as u8)
                 | (u8::from(!self.glow_visible) << 2)
-                | (u8::from(self.reduce_motion) << 3)])?;
+                | (u8::from(self.reduce_motion) << 3)
+                | (self.corner_rounding.min(3) << 4)])?;
             file.write_all(&[u8::from(self.lyrics_enabled)
                 | (u8::from(!self.clipboard_enabled) << 1)
                 | (u8::from(!self.notifications_enabled) << 2)])?;

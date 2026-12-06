@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use windows::{
     Win32::{
         Foundation::*,
+        Graphics::Gdi::*,
         System::LibraryLoader::GetModuleHandleW,
+        System::SystemServices::SS_OWNERDRAW,
         UI::{Controls::*, WindowsAndMessaging::*},
     },
     core::{PCWSTR, Result},
@@ -28,6 +30,8 @@ const ACCENT: i32 = 924;
 const PC_CONTROLS: i32 = 925;
 const LYRICS: i32 = 926;
 const CAPTURE: i32 = 928;
+const CORNERS: i32 = 929;
+const CORNER_PREVIEW: i32 = 930;
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
 struct Context {
     initial: Preferences,
@@ -107,6 +111,19 @@ fn accent_label(hwnd: HWND, accent: Accent) {
         let _ = SetDlgItemTextW(hwnd, ACCENT, PCWSTR(value.as_ptr()));
     }
 }
+fn corner_label(hwnd: HWND, value: u8) {
+    let caption = format!(
+        "Esquinas: {} ▾",
+        ["Suaves", "Rectas", "Redondas", "Muy redondas"][value.min(3) as usize]
+    );
+    let text: Vec<_> = caption.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let _ = SetDlgItemTextW(hwnd, CORNERS, PCWSTR(text.as_ptr()));
+        if let Ok(preview) = GetDlgItem(Some(hwnd), CORNER_PREVIEW) {
+            let _ = InvalidateRect(Some(preview), None, false);
+        }
+    }
+}
 fn choose_accent(hwnd: HWND, current: Accent) -> Option<Accent> {
     unsafe {
         let control = GetDlgItem(Some(hwnd), ACCENT).ok()?;
@@ -133,7 +150,7 @@ fn choose_accent(hwnd: HWND, current: Accent) -> Option<Accent> {
                 PCWSTR(text.as_ptr()),
             );
         }
-        let choice = TrackPopupMenu(
+        let choice = crate::popup_menu::track(
             menu,
             TPM_RETURNCMD | TPM_NONOTIFY,
             rect.left,
@@ -179,6 +196,37 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
     }
     if message == WM_DRAWITEM && l.0 != 0 {
         let item = unsafe { &*(l.0 as *const DRAWITEMSTRUCT) };
+        if item.CtlID == CORNER_PREVIEW as u32 {
+            unsafe {
+                let ctx = GetWindowLongPtrW(hwnd, USER) as *const Context;
+                if ctx.is_null() {
+                    return 1;
+                }
+                let dc = item.hDC;
+                let saved = SaveDC(dc);
+                let _ = SetDCBrushColor(dc, crate::controls::rgb(0x1c1d22));
+                FillRect(dc, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
+                let width = (item.rcItem.right - item.rcItem.left) as f32;
+                let height = (item.rcItem.bottom - item.rcItem.top) as f32;
+                let points: Vec<_> = dynamicbar_native_preview::visual::bar_outline_rounded(
+                    100.0,
+                    50.0,
+                    (*ctx).initial.corner_rounding,
+                )
+                .into_iter()
+                .map(|(x, y)| POINT {
+                    x: item.rcItem.left + (x * width / 100.0).round() as i32,
+                    y: item.rcItem.top + (y * height / 50.0).round() as i32,
+                })
+                .collect();
+                SelectObject(dc, GetStockObject(DC_BRUSH));
+                SelectObject(dc, GetStockObject(NULL_PEN));
+                SetDCBrushColor(dc, crate::controls::rgb(0xbfc9d8));
+                let _ = Polygon(dc, &points);
+                let _ = RestoreDC(dc, saved);
+            }
+            return 1;
+        }
         if item.CtlType == ODT_MENU {
             return unsafe { crate::popup_menu::draw(item).0 };
         }
@@ -196,6 +244,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             crate::dialog_theme::apply(hwnd, IDOK.0);
             SetWindowLongPtrW(hwnd, USER, l.0);
             let context = &*(l.0 as *const Context);
+            corner_label(hwnd, context.initial.corner_rounding);
             if context.demo {
                 for id in [UPDATES, INSTALL, STARTUP] {
                     if let Ok(control) = GetDlgItem(Some(hwnd), id) {
@@ -312,6 +361,51 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             return 1;
         }
+        if message == WM_COMMAND && w.0 & 0xffff == CORNERS as usize {
+            if let Ok(menu) = CreatePopupMenu() {
+                for (index, title) in ["Suaves (actual)", "Rectas", "Redondas", "Muy redondas"]
+                    .iter()
+                    .enumerate()
+                {
+                    let text: Vec<_> = title.encode_utf16().chain(Some(0)).collect();
+                    let _ = AppendMenuW(
+                        menu,
+                        MF_STRING
+                            | if (*context).initial.corner_rounding as usize == index {
+                                MF_CHECKED
+                            } else {
+                                MF_UNCHECKED
+                            },
+                        index + 1,
+                        PCWSTR(text.as_ptr()),
+                    );
+                }
+                let mut area = RECT::default();
+                if let Ok(button) = GetDlgItem(Some(hwnd), CORNERS) {
+                    let _ = GetWindowRect(button, &mut area);
+                }
+                let selected = crate::popup_menu::track(
+                    menu,
+                    TPM_RETURNCMD | TPM_NONOTIFY,
+                    area.left,
+                    area.bottom,
+                    None,
+                    hwnd,
+                    None,
+                )
+                .0;
+                let _ = DestroyMenu(menu);
+                if (1..=4).contains(&selected) {
+                    (*context).initial.corner_rounding = selected as u8 - 1;
+                    corner_label(hwnd, (*context).initial.corner_rounding);
+                    status(
+                        hwnd,
+                        "Vista previa de esquinas. Guardar aplica; Cancelar conserva el contorno anterior.",
+                    );
+                }
+            }
+            return 1;
+        }
         if message == WM_COMMAND && w.0 & 0xffff == CAPTURE as usize {
             if let Ok(menu) = CreatePopupMenu() {
                 for (id, title, on) in [
@@ -338,7 +432,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 if let Ok(button) = GetDlgItem(Some(hwnd), CAPTURE) {
                     let _ = GetWindowRect(button, &mut rect);
                 }
-                let choice = TrackPopupMenu(
+                let choice = crate::popup_menu::track(
                     menu,
                     TPM_RETURNCMD | TPM_NONOTIFY,
                     rect.left,
@@ -441,11 +535,18 @@ fn template() -> Vec<u32> {
             "L",
         ),
         (
-            918,
+            CORNER_PREVIEW,
             "STATIC",
-            0,
-            [12, 56, 174, 12],
-            "S/M/L solo cambia el ancho cerrado.",
+            SS_OWNERDRAW.0,
+            [12, 55, 42, 16],
+            "Vista previa de esquinas",
+        ),
+        (
+            CORNERS,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [60, 55, 126, 16],
+            "Esquinas: Suaves ▾",
         ),
         (
             SHOW_GLOW,
@@ -708,6 +809,8 @@ pub fn check() -> Result<()> {
             assert!(windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(hover).as_bool());
             SendMessageW(GetDlgItem(Some(hwnd), SHOW_GLOW)?, BM_CLICK, None, None);
             SendMessageW(GetDlgItem(Some(hwnd), REDUCE)?, BM_CLICK, None, None);
+            context.initial.corner_rounding = 3;
+            corner_label(hwnd, 3);
             context.initial.accent = Accent::Sand;
             accent_label(hwnd, Accent::Sand);
             SendMessageW(GetDlgItem(Some(hwnd), HOVER)?, BM_CLICK, None, None);
@@ -745,6 +848,7 @@ pub fn check() -> Result<()> {
             assert!(!saved.lyrics_enabled);
             assert!(!saved.hover_preview);
             assert!(!saved.glow_visible && saved.reduce_motion);
+            assert_eq!(saved.corner_rounding, 3);
             assert_eq!(saved.accent, Accent::Sand);
             assert_eq!(saved.compact_size, CompactSize::Small);
             context.initial = saved;
@@ -832,6 +936,18 @@ pub fn render(path: &Path) -> Result<()> {
             );
             assert!(!IsWindowVisible(hwnd).as_bool());
             surface.save_bmp(path)?;
+            if path.file_name() == Some(std::ffi::OsStr::new("settings.bmp")) {
+                for value in 0..=3 {
+                    context.initial.corner_rounding = value;
+                    corner_label(hwnd, value);
+                    crate::dialog_theme::export(
+                        hwnd,
+                        &path.with_file_name(format!("settings-corners-{value}.bmp")),
+                    )?;
+                }
+                context.initial.corner_rounding = 0;
+                corner_label(hwnd, 0);
+            }
             if path.file_name() == Some(std::ffi::OsStr::new("settings.bmp")) {
                 SendMessageW(GetDlgItem(Some(hwnd), REDUCE)?, BM_CLICK, None, None);
                 SendMessageW(GetDlgItem(Some(hwnd), CONCENTRATION)?, BM_CLICK, None, None);

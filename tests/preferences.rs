@@ -340,3 +340,18 @@ fn automatic_capture_defaults_on_and_opt_out_survives_restart() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+#[test]
+fn corner_rounding_survives_saving_with_capture_opt_out() {
+    let root = fixture();
+    for level in 0..=3 {
+        let value = Preferences {
+            corner_rounding: level,
+            clipboard_enabled: false,
+            ..Default::default()
+        };
+        value.save(&root).unwrap();
+        assert_eq!(Preferences::load(&root).unwrap(), value);
+    }
+    assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+    fs::remove_dir_all(root).unwrap();
+}

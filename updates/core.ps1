@@ -188,7 +188,7 @@ function Get-LyricsPreference([string]$directory) {
         elseif ($magic -ceq 'DBPREFS3' -and $bytes.Length -eq 11 -and $bytes[10] -le 7) { $appearance=$bytes[9]; $enabled=($bytes[10] -band 1) -eq 1; $captureFlags=$bytes[10] -band 6 }
         else { throw 'Ajustes no reconocidos; no se modifican.' }
         $flags=$bytes[8]
-        if (($flags -band 128) -ne 0 -or (($flags -shr 4) -band 3) -eq 3 -or ($appearance -band 240) -ne 0) { throw 'Opciones no reconocidas; no se modifican.' }
+        if (($flags -band 128) -ne 0 -or (($flags -shr 4) -band 3) -eq 3 -or ($appearance -band $(if ($legacy -eq 2) {240} else {192})) -ne 0) { throw 'Opciones no reconocidas; no se modifican.' }
     }
     return [pscustomobject]@{Path=$path;Previous=$bytes;Flags=$flags;Appearance=$appearance;Enabled=$enabled;Legacy=$legacy;CaptureFlags=$captureFlags}
 }

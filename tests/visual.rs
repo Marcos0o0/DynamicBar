@@ -1,6 +1,30 @@
 use dynamicbar_native_preview::visual::{bar_outline, cover_tint};
 
 #[test]
+fn adjustable_bottom_corners_preserve_shoulders_and_stay_inside_bounds() {
+    use dynamicbar_native_preview::visual::bar_outline_rounded;
+    assert_eq!(
+        bar_outline(584.0, 352.0),
+        bar_outline_rounded(584.0, 352.0, 0)
+    );
+    for (w, h) in [(584.0, 352.0), (176.0, 40.0), (1.0, 1.0)] {
+        let mut variants = Vec::new();
+        for rounding in 0..=3 {
+            let p = bar_outline_rounded(w, h, rounding);
+            assert!(
+                p.iter()
+                    .all(|&(x, y)| x >= 0.0 && x <= w && y >= 0.0 && y <= h)
+            );
+            assert_eq!(&p[..18], &bar_outline(w, h)[..18]);
+            variants.push(p);
+        }
+        if w > 100.0 {
+            assert!(variants.windows(2).all(|p| p[0] != p[1]));
+        }
+    }
+}
+
+#[test]
 fn outline_joins_top_edge_but_keeps_a_straight_lower_edge() {
     let points = bar_outline(390.0, 260.0);
     assert_eq!(points[0], (0.0, 0.0));

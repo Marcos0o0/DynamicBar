@@ -579,6 +579,7 @@ struct CompactLine {
     started: std::time::Instant,
 }
 pub struct Renderer {
+    corner_rounding: u8,
     side_lyric: std::cell::RefCell<Option<SideLyric>>,
     compact_motion: bool,
     compact_line: std::cell::RefCell<Option<CompactLine>>,
@@ -662,6 +663,9 @@ impl Renderer {
     }
     pub fn reset_compact_scroll(&self) {
         self.compact_line.borrow_mut().take();
+    }
+    pub fn set_corner_rounding(&mut self, value: u8) {
+        self.corner_rounding = value.min(3);
     }
     pub fn set_compact_motion(&mut self, enabled: bool) {
         self.compact_motion = enabled;
@@ -828,6 +832,7 @@ impl Renderer {
                 &face_stops,
             )?;
             Ok(Self {
+                corner_rounding: 0,
                 side_lyric: Default::default(),
                 compact_motion: false,
                 compact_line: Default::default(),
@@ -1985,7 +1990,7 @@ impl Renderer {
     fn outline(&self, width: f32, height: f32) -> Result<ID2D1PathGeometry> {
         let points: Vec<_> = self
             .dock
-            .outline(width, height)
+            .outline_rounded(width, height, self.corner_rounding)
             .into_iter()
             .map(|(x, y)| windows_numerics::Vector2 { X: x, Y: y })
             .collect();
