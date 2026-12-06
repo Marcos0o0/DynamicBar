@@ -330,7 +330,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             if !(*context).demo {
                 status(
                     hwnd,
-                    if crate::pc_tools::launch(true).is_ok() {
+                    if crate::pc_tools::launch(true, hwnd).is_ok() {
                         "Se abrió Inicio con Windows. Los cambios se aplican allí."
                     } else {
                         "No se pudo abrir Inicio con Windows. Inténtalo otra vez."
@@ -341,7 +341,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         }
         if message == WM_COMMAND && [UPDATES as usize, INSTALL as usize].contains(&(w.0 & 0xffff)) {
             if !(*context).demo {
-                match crate::updates::launch(w.0 & 0xffff == INSTALL as usize) {
+                match crate::updates::launch_owned(w.0 & 0xffff == INSTALL as usize, hwnd) {
                     Ok(()) => status(
                         hwnd,
                         "Se abrió la ventana de actualizaciones. Cierra estos ajustes antes de instalar.",

@@ -39,7 +39,11 @@ fn write_script(path: &Path, contents: &str) -> io::Result<()> {
 }
 
 pub fn launch(install: bool) -> io::Result<()> {
-    launch_mode(if install { "Install" } else { "Check" })
+    launch_owned(install, windows::Win32::Foundation::HWND::default())
+}
+
+pub fn launch_owned(install: bool, owner: windows::Win32::Foundation::HWND) -> io::Result<()> {
+    launch_mode(if install { "Install" } else { "Check" }, owner)
 }
 
 pub fn migrate_shortcut() -> io::Result<()> {
@@ -63,12 +67,12 @@ pub fn migrate_shortcut() -> io::Result<()> {
     unsafe { CoTaskMemFree(Some(raw.0.cast())) };
     if !PathBuf::from(programs?).join("Nunvi.lnk").exists() {
         // The 0.3 updater creates its old shortcut. Migrate once on the installed app's first run.
-        launch_mode("Shortcut")?;
+        launch_mode("Shortcut", windows::Win32::Foundation::HWND::default())?;
     }
     Ok(())
 }
 
-fn launch_mode(mode: &str) -> io::Result<()> {
+fn launch_mode(mode: &str, owner: windows::Win32::Foundation::HWND) -> io::Result<()> {
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LocalAppData no disponible"))?
@@ -84,11 +88,15 @@ fn launch_mode(mode: &str) -> io::Result<()> {
         write_script(&helper.join("core.ps1"), CORE)?;
         write_script(&helper.join("startup.ps1"), STARTUP)?;
         write_script(&helper.join("ui.ps1"), UI)?;
+        write_script(
+            &helper.join("window.ps1"),
+            include_str!("../scripts/window.ps1"),
+        )?;
         let powershell = std::env::var_os("SystemRoot")
             .map(PathBuf::from)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Windows no disponible"))?
             .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        Command::new(powershell)
+        let child = Command::new(powershell)
             .args([
                 "-NoProfile",
                 "-STA",
@@ -105,12 +113,18 @@ fn launch_mode(mode: &str) -> io::Result<()> {
             .arg(std::env::current_exe()?)
             .arg("-CurrentVersion")
             .arg(VERSION)
+            .arg("-OwnerHandle")
+            .arg((owner.0 as isize).to_string())
             .creation_flags(0x08000000) // CREATE_NO_WINDOW: the updater has its own dialog.
             .spawn()?;
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(child.id())
+        };
         Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(helper.join("ui.ps1"));
+        let _ = fs::remove_file(helper.join("window.ps1"));
         let _ = fs::remove_file(helper.join("core.ps1"));
         let _ = fs::remove_file(helper.join("startup.ps1"));
         let _ = fs::remove_dir(helper);

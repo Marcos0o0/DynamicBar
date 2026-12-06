@@ -3452,7 +3452,7 @@ pub fn settings_pc_controls(owner: HWND) -> Result<()> {
     });
     if !demo {
         if choice == PC_BRIGHTNESS {
-            crate::pc_tools::launch(false).map_err(Error::from)?;
+            crate::pc_tools::launch(false, owner).map_err(Error::from)?;
         }
         if choice == PC_OUTPUT || choice == PC_SCREENSHOT {
             unsafe {
@@ -5003,7 +5003,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         && tray_action == TRAY_UPDATES
         && unsafe { IsWindowEnabled(hwnd) }.as_bool()
         && APP.with(|slot| slot.borrow().as_ref().is_some_and(|app| !app.demo))
-        && crate::updates::launch(false).is_err()
+        && crate::updates::launch_owned(false, hwnd).is_err()
     {
         unsafe {
             MessageBoxW(
@@ -5164,7 +5164,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 app.repaint();
             }
         });
-        if crate::updates::launch(false).is_err() {
+        if crate::updates::launch_owned(false, hwnd).is_err() {
             unsafe {
                 MessageBoxW(
                     Some(hwnd),
@@ -5638,7 +5638,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     });
     if [PC_BRIGHTNESS, PC_STARTUP].contains(&pc_choice.0) {
         let demo = APP.with(|slot| slot.borrow().as_ref().is_none_or(|app| app.demo));
-        if !demo && crate::pc_tools::launch(pc_choice.0 == PC_STARTUP).is_err() {
+        if !demo && crate::pc_tools::launch(pc_choice.0 == PC_STARTUP, hwnd).is_err() {
             unsafe {
                 MessageBoxW(
                     Some(hwnd),
@@ -5986,7 +5986,7 @@ pub fn run(options: Options) -> Result<()> {
     }
     let hwnd = unsafe {
         CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_APPWINDOW | WS_EX_TOPMOST,
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             CLASS,
             TITLE,
             WS_POPUP | WS_CLIPCHILDREN,
@@ -6153,7 +6153,11 @@ fn check_opening_handoff(app: &mut App) -> Result<()> {
     app.target = 1.0;
     app.full = false;
     unsafe {
-        SetWindowLongPtrW(app.hwnd, GWL_EXSTYLE, WS_EX_LAYERED.0 as isize);
+        SetWindowLongPtrW(
+            app.hwnd,
+            GWL_EXSTYLE,
+            (WS_EX_LAYERED | WS_EX_TOOLWINDOW).0 as isize,
+        );
         let _ = SetWindowRgn(app.hwnd, None, false);
     }
     app.render()?;
@@ -6605,7 +6609,7 @@ pub(crate) fn check_transition(
         }
         let hwnd = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
+                WS_EX_TOOLWINDOW,
                 class,
                 None,
                 WS_POPUP | WS_CLIPCHILDREN,
@@ -6868,6 +6872,17 @@ pub(crate) fn check_transition(
                         })
                         .collect();
                     assert_eq!(before, after, "Snapshot must not expose native controls");
+                    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+                    assert_eq!(
+                        style & WS_EX_APPWINDOW.0,
+                        0,
+                        "Bar must stay out of taskbar and Alt+Tab"
+                    );
+                    assert_ne!(
+                        style & WS_EX_TOOLWINDOW.0,
+                        0,
+                        "Animation must preserve tool-window style"
+                    );
                     check_no_test_focus(hwnd);
                     assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
                     let panel = app.transition_panel.as_ref().unwrap();

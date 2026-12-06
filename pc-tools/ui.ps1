@@ -1,4 +1,4 @@
-param([ValidateSet('Brightness','Startup')][string]$Mode='Brightness',[switch]$SelfCheck)
+param([ValidateSet('Brightness','Startup')][string]$Mode='Brightness',[switch]$SelfCheck,[long]$OwnerHandle=0)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
@@ -132,7 +132,10 @@ function Invoke-CimMethod {param($InputObject,$MethodName,$Arguments,$OperationT
         $apply.Enabled=$false;$number.Enabled=$false;$displays.Enabled=$false
         $form.Add_Shown({Start-Brightness})
     }
-    [void]$form.ShowDialog()
+    $windowScript=Join-Path $PSScriptRoot 'window.ps1'
+    if (![IO.File]::Exists($windowScript)) {$windowScript=Join-Path $PSScriptRoot '../scripts/window.ps1'}
+    . $windowScript
+    Show-NunviDialog $form $OwnerHandle
 } catch {if ($SelfCheck) {throw};[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Nunvi','OK','Error')}
 finally {
     if ($timer) {$timer.Stop();$timer.Dispose()}
@@ -144,7 +147,7 @@ finally {
     if ($script:mutex) {$script:mutex.Dispose()}
     if ((Split-Path $PSScriptRoot -Leaf) -match '^pc-helper-[0-9]+-[0-9]+$' -and
         [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent)) -eq [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'DynamicBarNativePreview\pc-tools'))) {
-        foreach ($name in @('core.ps1','ui.ps1')) {try {[IO.File]::Delete((Join-Path $PSScriptRoot $name))}catch{}}
+        foreach ($name in @('core.ps1','ui.ps1','window.ps1')) {try {[IO.File]::Delete((Join-Path $PSScriptRoot $name))}catch{}}
         try {[IO.Directory]::Delete($PSScriptRoot)}catch{}
     }
 }

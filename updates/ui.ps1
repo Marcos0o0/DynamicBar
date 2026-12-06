@@ -1,7 +1,8 @@
 param(
     [ValidateSet('Install','Check','Shortcut')][string]$Mode = 'Check',
     [Parameter(Mandatory=$true)][string]$Source,
-    [Parameter(Mandatory=$true)][string]$CurrentVersion
+    [Parameter(Mandatory=$true)][string]$CurrentVersion,
+    [long]$OwnerHandle = 0
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\core.ps1"
@@ -402,7 +403,10 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
     })
     $close.Add_Click({ if ($script:busy) { $script:cancelled = $true } else { $form.Close() } })
     $form.Add_FormClosing({ param($sender, $eventArgs) if ($script:busy) { $eventArgs.Cancel = $true; $script:cancelled = $true } })
-    [void]$form.ShowDialog()
+    $windowScript=Join-Path $PSScriptRoot 'window.ps1'
+    if (![IO.File]::Exists($windowScript)) {$windowScript=Join-Path $PSScriptRoot '../scripts/window.ps1'}
+    . $windowScript
+    Show-NunviDialog $form $OwnerHandle
 } catch {
     [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Nunvi', 'OK', 'Error')
 } finally {
@@ -411,7 +415,7 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
     # Only our embedded scripts, in the unique helper directory created by Rust.
     if ((Split-Path $PSScriptRoot -Leaf) -match '^helper-[0-9]+-[0-9]+$' -and
         [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent)) -eq [IO.Path]::GetFullPath($stateDir)) {
-        foreach ($name in @('ui.ps1','core.ps1','startup.ps1')) {
+        foreach ($name in @('ui.ps1','core.ps1','startup.ps1','window.ps1')) {
             try { [IO.File]::Delete((Join-Path $PSScriptRoot $name)) } catch {}
         }
         try { [IO.Directory]::Delete($PSScriptRoot) } catch {}
