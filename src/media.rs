@@ -1125,6 +1125,17 @@ impl Media {
                 .Artist()
                 .map(|value| bounded_media_text(&value))
                 .unwrap_or_default();
+            let album = properties
+                .AlbumTitle()
+                .map(|value| bounded_media_text(&value))
+                .unwrap_or_default();
+            let artist = dynamicbar_native_preview::playback::metadata_artist(
+                &title,
+                &artist,
+                &album,
+                &clock_source(&events.session),
+            )
+            .to_owned();
             track.metadata_ready = !title.trim().is_empty() && !artist.trim().is_empty();
             track.title = if title.trim().is_empty() {
                 "Reproducción actual".into()

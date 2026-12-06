@@ -1,6 +1,29 @@
 use crate::state::playback_bounds;
 use std::time::Instant;
 
+/// Apple Music can append the album to the artist supplied to Windows.
+pub fn metadata_artist<'a>(title: &str, artist: &'a str, album: &str, source: &str) -> &'a str {
+    let source = source.to_ascii_lowercase();
+    if source.contains("apple") && source.contains("music") {
+        for separator in [" — ", " – "] {
+            if let Some((name, suffix)) = artist.rsplit_once(separator)
+                && ((!album.trim().is_empty() && suffix.trim().eq_ignore_ascii_case(album.trim()))
+                    || (album.trim().is_empty()
+                        && !title.trim().is_empty()
+                        && [" - Single", " - EP"].iter().any(|kind| {
+                            suffix
+                                .trim()
+                                .eq_ignore_ascii_case(&format!("{}{kind}", title.trim()))
+                        })))
+                && !name.trim().is_empty()
+            {
+                return name.trim();
+            }
+        }
+    }
+    artist.trim()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimelineSample {
     pub start: i64,

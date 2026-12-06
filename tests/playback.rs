@@ -121,3 +121,33 @@ fn playback_speed_changes_preserve_the_current_position() {
     let clock = PlaybackClock::sync(Some(&running), faster, now + Duration::from_secs(2)).unwrap();
     assert_eq!(clock.position(now + Duration::from_secs(4)).0, 310_000_000);
 }
+#[test]
+fn apple_music_artist_removes_only_the_matching_album_suffix() {
+    use dynamicbar_native_preview::playback::metadata_artist;
+    let apple = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+    assert_eq!(
+        metadata_artist(
+            "Animal",
+            "KATSEYE — Animal - Single",
+            "Animal - Single",
+            apple
+        ),
+        "KATSEYE"
+    );
+    assert_eq!(
+        metadata_artist("Animal", "KATSEYE — Animal - Single", "", apple),
+        "KATSEYE"
+    );
+    assert_eq!(
+        metadata_artist("Animal", "Artist — Name", "Different album", apple),
+        "Artist — Name"
+    );
+    assert_eq!(
+        metadata_artist("Animal", "Artist — Name", "Name", "Spotify"),
+        "Artist — Name"
+    );
+    assert_eq!(
+        metadata_artist("Animal", "KATSEYE", "Animal - Single", apple),
+        "KATSEYE"
+    );
+}
