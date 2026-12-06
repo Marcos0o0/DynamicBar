@@ -42,7 +42,7 @@ pub fn show(owner: HWND, value: &str, reminder: Option<u64>) -> Result<()> {
 }
 pub fn show_guide(owner: HWND, value: &str) -> Result<()> {
     let mut context = Context::new(value, None);
-    context.title = "DynamicBar · Gestos y atajos".into();
+    context.title = "Nunvi · Gestos y atajos".into();
     context.status =
         "Los atajos globales son opcionales; se activan desde el icono del sistema.".into();
     show_context(owner, &mut context)
@@ -229,7 +229,7 @@ pub fn render(path: &std::path::Path) -> Result<()> {
 
 pub fn render_guide(path: &std::path::Path, value: &str) -> Result<()> {
     let mut context = Context::new(value, None);
-    context.title = "DynamicBar · Gestos y atajos".into();
+    context.title = "Nunvi · Gestos y atajos".into();
     context.status = "Atajos globales opcionales · activación desde el icono del sistema".into();
     let template = template();
     let hwnd = unsafe {

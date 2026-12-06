@@ -57,7 +57,7 @@ impl Drop for OpeningFrame {
     }
 }
 
-const TITLE: windows::core::PCWSTR = w!("DynamicBar Native Preview");
+const TITLE: windows::core::PCWSTR = w!("Nunvi");
 const CLASS: windows::core::PCWSTR = w!("DynamicBar.NativePreview.Capsule");
 const FRAME_TIMER: usize = 1;
 const HOVER_TIMER: usize = 2;
@@ -145,11 +145,7 @@ impl Tray {
             hIcon: tray_icon(instance)?,
             ..Default::default()
         };
-        for (slot, character) in data
-            .szTip
-            .iter_mut()
-            .zip("DynamicBar Native Preview".encode_utf16())
-        {
+        for (slot, character) in data.szTip.iter_mut().zip("Nunvi".encode_utf16()) {
             *slot = character;
         }
         let tray = Self(data);
@@ -2249,7 +2245,7 @@ fn hide_menu(hwnd: HWND) {
             return;
         };
         let label = remaining.map_or_else(
-            || "Ocultar solo DynamicBar · Abrir restaura antes".to_owned(),
+            || "Ocultar solo Nunvi · Abrir restaura antes".to_owned(),
             |s| {
                 format!(
                     "Oculta · quedan {} min · Abrir restaura antes",
@@ -2300,7 +2296,7 @@ fn hide_menu(hwnd: HWND) {
             MessageBoxW(
                 Some(hwnd),
                 w!("No se pudo programar el regreso. No se cambió la ocultación."),
-                w!("DynamicBar"),
+                w!("Nunvi"),
                 MB_OK | MB_ICONERROR,
             );
         }
@@ -2345,7 +2341,7 @@ fn time_panel_action(hwnd: HWND, command: u32) {
                 } else {
                     w!("¿Reiniciar esta cuenta desde su duración inicial?")
                 },
-                w!("DynamicBar · Tiempo"),
+                w!("Nunvi · Tiempo"),
                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
             )
         };
@@ -2604,7 +2600,7 @@ fn countdown_menu(hwnd: HWND, anchor: Option<HWND>) {
                         w!(
                             "No se pudo abrir la duración personalizada. Inténtalo otra vez o elige una duración rápida."
                         ),
-                        w!("DynamicBar · Temporizador"),
+                        w!("Nunvi · Temporizador"),
                         MB_OK | MB_ICONERROR,
                     );
                 }
@@ -2630,7 +2626,7 @@ fn countdown_menu(hwnd: HWND, anchor: Option<HWND>) {
                 } else {
                     w!("¿Reemplazar la cuenta actual y su progreso por una nueva?")
                 },
-                w!("DynamicBar · Temporizador"),
+                w!("Nunvi · Temporizador"),
                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
             )
         };
@@ -2711,7 +2707,7 @@ fn countdown_menu(hwnd: HWND, anchor: Option<HWND>) {
             MessageBoxW(
                 Some(hwnd),
                 w!("No se pudo guardar el temporizador. Se conserva el estado anterior."),
-                w!("DynamicBar"),
+                w!("Nunvi"),
                 MB_OK | MB_ICONERROR,
             );
         }
@@ -2789,7 +2785,7 @@ pub fn choose_position(owner: HWND) {
             MessageBoxW(
                 Some(owner),
                 w!(
-                    "Las posiciones guardadas no se pudieron leer. ¿Reemplazarlas por esta selección? Los demás datos de DynamicBar se conservan."
+                    "Las posiciones guardadas no se pudieron leer. ¿Reemplazarlas por esta selección? Los demás datos de Nunvi se conservan."
                 ),
                 w!("Recuperar posiciones"),
                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
@@ -2915,7 +2911,7 @@ fn tray_menu(hwnd: HWND, w: WPARAM) -> i32 {
             menu,
             enabled,
             TRAY_SETTINGS as usize,
-            w!("Ajustes de DynamicBar…"),
+            w!("Ajustes de Nunvi…"),
         );
         let demo = APP.with(|slot| slot.borrow().as_ref().is_none_or(|app| app.demo));
         let _ = AppendMenuW(
@@ -3249,12 +3245,7 @@ fn pc_menu(hwnd: HWND) -> (u32, u64, Option<bool>, Option<bool>) {
         let Ok(menu) = CreatePopupMenu() else {
             return (0, 0, None, None);
         };
-        let _ = AppendMenuW(
-            menu,
-            MF_STRING | MF_GRAYED,
-            0,
-            w!("Herramientas de DynamicBar"),
-        );
+        let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("Herramientas de Nunvi"));
         let _ = AppendMenuW(menu, MF_STRING, PC_HIDE as usize, w!("Ocultar un rato…"));
         let _ = AppendMenuW(
             menu,
@@ -3448,7 +3439,7 @@ fn pc_menu(hwnd: HWND) -> (u32, u64, Option<bool>, Option<bool>) {
             menu,
             MF_STRING,
             PC_SETTINGS as usize,
-            w!("Ajustes de DynamicBar…"),
+            w!("Ajustes de Nunvi…"),
         );
         let mut anchor = RECT::default();
         let _ = GetWindowRect(button, &mut anchor);
@@ -4357,7 +4348,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 MessageBoxW(
                     Some(hwnd),
                     windows::core::PCWSTR(text.as_ptr()),
-                    w!("Posición de DynamicBar"),
+                    w!("Posición de Nunvi"),
                     MB_OK | MB_ICONERROR,
                 );
             }
@@ -4718,7 +4709,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             MessageBoxW(
                 Some(hwnd),
                 w!("No se pudo abrir el actualizador. Inténtalo otra vez."),
-                w!("DynamicBar"),
+                w!("Nunvi"),
                 MB_OK | MB_ICONERROR,
             );
         }
@@ -4777,7 +4768,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     w!(
                         "No se pudo abrir la acción. Comprueba que el archivo original siga disponible."
                     ),
-                    w!("DynamicBar"),
+                    w!("Nunvi"),
                     MB_OK | MB_ICONERROR,
                 );
             }
@@ -5317,7 +5308,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 MessageBoxW(
                     Some(hwnd),
                     w!("No se pudo abrir el control. Inténtalo otra vez."),
-                    w!("DynamicBar"),
+                    w!("Nunvi"),
                     MB_OK | MB_ICONERROR,
                 );
             }
@@ -5345,7 +5336,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 MessageBoxW(
                     Some(hwnd),
                     w!("No se pudo abrir la herramienta de Windows. Comprueba su disponibilidad."),
-                    w!("Controles de DynamicBar"),
+                    w!("Controles de Nunvi"),
                     MB_OK | MB_ICONINFORMATION,
                 );
             }
@@ -5356,9 +5347,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             MessageBoxW(
                 Some(hwnd),
                 w!(
-                    "No se pudieron guardar o abrir los ajustes. Se mantienen las opciones anteriores. Puedes reintentar desde Ajustes de DynamicBar."
+                    "No se pudieron guardar o abrir los ajustes. Se mantienen las opciones anteriores. Puedes reintentar desde Ajustes de Nunvi."
                 ),
-                w!("Ajustes de DynamicBar"),
+                w!("Ajustes de Nunvi"),
                 MB_OK | MB_ICONINFORMATION,
             );
         }
@@ -5368,9 +5359,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             MessageBoxW(
                 Some(hwnd),
                 w!(
-                    "Windows no permitió activar los dos atajos. Comprueba si otra aplicación ya los utiliza. DynamicBar sigue disponible desde su icono."
+                    "Windows no permitió activar los dos atajos. Comprueba si otra aplicación ya los utiliza. Nunvi sigue disponible desde su icono."
                 ),
-                w!("Atajos de DynamicBar"),
+                w!("Atajos de Nunvi"),
                 MB_OK | MB_ICONINFORMATION,
             );
         }
@@ -5639,6 +5630,9 @@ pub fn run(options: Options) -> Result<()> {
         return Ok(());
     }
     let _ole = crate::drag_drop::OleApartment::new()?;
+    if !options.demo {
+        let _ = crate::updates::migrate_shortcut();
+    }
     let instance = HINSTANCE(unsafe { GetModuleHandleW(None)? }.0);
     unsafe { SetCurrentProcessExplicitAppUserModelID(w!("DynamicBar.NativePreview"))? };
     let icon = WindowIcon(tray_icon(instance)?);

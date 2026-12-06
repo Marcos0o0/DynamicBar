@@ -1,16 +1,16 @@
-# DynamicBar
+# Nunvi
 
-Versión nativa de DynamicBar para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
+Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Barra para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias opcionales y controles del equipo. Esta rama contiene cambios posteriores a la beta privada 0.3.0; la versión publicada conserva sus archivos originales. Avisos externos de Windows no está disponible en esa entrega EXE.
+Beta **0.4.0** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias opcionales y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior.
 
-Se prepara una variante con identidad de paquete y ubicación externa para habilitar Avisos conservando la instalación y el actualizador. Incluye rechazo de actualizaciones que perderían la identidad. El registro inicial sigue siendo separado y requiere un MSIX firmado de confianza; todavía no se anuncia recepción real validada. [Preparación, registro y límites](packaging/NOTIFICATIONS.md).
+**Avisos de otras apps:** Activar recepción consulta o solicita permiso de Windows desde la UI. El EXE permite intentar la recepción sin identidad de paquete, como el puente de Electron; si no hay suscripción a eventos utiliza consulta cada tres segundos, solo mientras está activado. Windows puede denegar el acceso o no admitirlo en ese equipo; la recepción real sigue pendiente de prueba manual. No se leen avisos en la demo ni al abrir la sección sin activar. El historial anterior se ignora y el contenido está oculto inicialmente.
 
-El desarrollo incorpora distribución lateral de Música, confirmaciones de copia centradas, metadatos de producto/versión de Windows y elección de consultas a LRCLIB en instalación y Ajustes. No constituye una nueva release ni una firma concedida.
+Incluye distribución lateral de Música, confirmaciones de copia centradas, metadatos de producto/versión de Windows y elección de consultas a LRCLIB en instalación y Ajustes. La firma digital sigue pendiente. La variante con identidad de paquete es opcional y experimental; su registro sí requiere MSIX firmado de confianza. [Preparación, registro y límites](packaging/NOTIFICATIONS.md).
 
-## Letras · cambio en desarrollo
+## Letras
 
-La vista abierta muestra anterior, actual y siguiente; la barra cerrada conserva solo la actual. El realce es tenue, la transición dura 180 ms y se omite con movimiento reducido. Este cambio aún no se ha publicado en el canal de beta 0.3.0.
+La vista abierta muestra anterior, actual y siguiente; la barra cerrada conserva solo la actual. El realce es tenue, la transición dura 180 ms y se omite con movimiento reducido. Sin letra sincronizada se muestra título y artista.
 
 ## Compilar y comprobar
 

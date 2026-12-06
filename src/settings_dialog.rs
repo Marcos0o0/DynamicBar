@@ -479,7 +479,7 @@ fn template() -> Vec<u32> {
             "STATIC",
             0,
             [204, 180, 174, 12],
-            concat!("DynamicBar · Beta ", env!("CARGO_PKG_VERSION")),
+            concat!("Nunvi · Beta ", env!("CARGO_PKG_VERSION")),
         ),
         (
             UPDATES,
@@ -558,7 +558,7 @@ fn template() -> Vec<u32> {
     );
     dword(&mut out, 0);
     out.extend([items.len() as u16, 0, 0, 390, 386, 0, 0]);
-    text(&mut out, "DynamicBar · Ajustes");
+    text(&mut out, "Nunvi · Ajustes");
     out.push(10);
     text(&mut out, "Segoe UI");
     for (id, class, style, rect, caption) in items {

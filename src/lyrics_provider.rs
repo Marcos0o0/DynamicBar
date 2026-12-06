@@ -19,7 +19,7 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 const CLIENT_NAME: &str = concat!(
-    "DynamicBarNativePreview/",
+    "Nunvi/",
     env!("CARGO_PKG_VERSION"),
     " (+https://marcos.is-a-good.dev/)"
 );

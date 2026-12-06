@@ -1290,7 +1290,7 @@ fn template() -> Vec<u32> {
     );
     dword(&mut out, 0);
     out.extend([items.len() as u16, 0, 0, 380, 286, 0, 0]);
-    text(&mut out, "DynamicBar · Copias");
+    text(&mut out, "Nunvi · Copias");
     out.push(10);
     text(&mut out, "Segoe UI");
     for (id, class, style, rect, caption) in items {
@@ -1771,7 +1771,7 @@ pub fn render(path: &std::path::Path, count: usize, undo: bool) -> Result<()> {
         let mut h = h.borrow_mut();
         h.enabled = true;
         if count > 0 {
-            h.capture("Revisar el diseño de DynamicBar");
+            h.capture("Revisar el diseño de Nunvi");
             let id = h.entries[0].id;
             h.pin(id);
             h.capture("https://example.com/referencia");

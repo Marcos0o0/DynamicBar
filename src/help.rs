@@ -5,7 +5,7 @@ pub const TEXT: &str = concat!(
     "Clic en la barra: abrir. Esc: replegar; en Bandeja cancela primero la edición o búsqueda.\n",
     "Botón derecho y arrastre sobre el fondo de la barra: mover en ambos ejes. Esc cancela.\n",
     "Ajustes: tamaños S/M/L y vista previa al pasar el cursor.\n",
-    "Ajustes: acento de carátula o fijo, mostrar/animar glow y reducir movimiento solo en DynamicBar. Guardar aplica; Cancelar conserva.\n",
+    "Ajustes: acento de carátula o fijo, mostrar/animar glow y reducir movimiento solo en Nunvi. Guardar aplica; Cancelar conserva.\n",
     "Controles o icono: Ocultar un rato. Abrir desde el icono o atajo la restaura antes.\n",
     "Tiempo y Copias están accesibles directamente en la cabecera. Clic fuera: replegar.\n\n",
     "MÚSICA\n",

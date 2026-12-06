@@ -25,7 +25,7 @@ try {
     $embedded=Get-ExecutablePackageIdentity $prepared
     Assert ($embedded.Publisher -ceq $publisher -and $embedded.Name -ceq 'DynamicBar.NativePreview' -and $embedded.ApplicationId -ceq 'App') 'Embedded identity mismatch'
     $versionInfo=[Diagnostics.FileVersionInfo]::GetVersionInfo($prepared)
-    Assert ($versionInfo.ProductName -ceq 'DynamicBar') 'Identity packaging lost product metadata'
+    Assert ($versionInfo.ProductName -ceq 'Nunvi') 'Identity packaging lost product metadata'
     Assert ($versionInfo.ProductVersion -ceq (Read-ExecutableVersion $Binary)) 'Identity packaging changed product version'
     $diagnostic=New-AppDiagnostic $prepared
     try {

@@ -1,6 +1,6 @@
 # Notificaciones de Windows: candidata con identidad
 
-Preparación local, no una release ni una instalación.
+Ruta opcional con identidad de paquete: preparación local, sin firma de confianza ni registro validados. La beta Nunvi 0.4.0 también permite intentar la recepción desde el EXE sin paquete, con permiso explícito de Windows y consulta cada tres segundos si los eventos no están disponibles. La compatibilidad depende del equipo y debe probarse; la ausencia de identidad no bloquea de antemano Activar recepción. Los pasos siguientes corresponden únicamente a la variante empaquetada.
 
 1. Preparar con `Prepare-Notification-Package.ps1 -Publisher 'CN=...' -Pack`. Usar el Subject real del certificado elegido. Solo se modifica una copia del EXE.
 2. Firmar ambos EXE (Setup y preparado) y el MSIX con un certificado de confianza cuyo Subject coincida. No se distribuyen claves privadas ni se importan certificados desde estos scripts. Antes de publicar hay que aumentar la versión y regenerar: no sustituir 0.3.0 por otros bytes.

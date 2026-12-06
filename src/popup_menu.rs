@@ -258,7 +258,7 @@ pub fn render(path: &std::path::Path) -> Result<()> {
         "Brillo de pantalla…",
         "",
         "Ocultar un rato…",
-        "Ajustes de DynamicBar…",
+        "Ajustes de Nunvi…",
     ];
     let height: i32 = captions
         .iter()

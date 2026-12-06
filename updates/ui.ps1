@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Install','Check')][string]$Mode = 'Check',
+    [ValidateSet('Install','Check','Shortcut')][string]$Mode = 'Check',
     [Parameter(Mandatory=$true)][string]$Source,
     [Parameter(Mandatory=$true)][string]$CurrentVersion
 )
@@ -65,7 +65,7 @@ function Fetch([string]$name, [string]$key, [long]$limit, [string]$destination =
             $outputStream.Write($buffer, 0, $read)
             if ($destination) {
                 $progress.Value = [Math]::Min(100, [int]($total * 100 / $limit))
-                $status.Text = "Descargando DynamicBar $($script:release.version)... $($progress.Value)%"
+                $status.Text = "Descargando Nunvi $($script:release.version)... $($progress.Value)%"
             }
         }
         $outputStream.Flush()
@@ -137,7 +137,7 @@ function Validate-App([string]$path, [string]$expectedVersion = '') {
 }
 function Wait-AppExit {
     Assert-UpdateActive
-    # A dedicated registered message closes only the non-demo DynamicBar root.
+    # A dedicated registered message closes only the non-demo Nunvi root.
     [NativeUpdateExit]::Request()
     $end = [DateTime]::UtcNow.AddSeconds(60)
     while ([IO.File]::Exists($profileLock)) {
@@ -148,11 +148,11 @@ function Wait-AppExit {
             Assert-UpdateActive
             return
         } catch [IO.IOException] {
-            $status.Text = 'Esperando a DynamicBar. Cierra Ajustes; si usas una vista previa antigua, sal desde su icono de bandeja para continuar.'
+            $status.Text = 'Esperando a Nunvi. Cierra Ajustes; si usas una vista previa antigua, sal desde su icono de bandeja para continuar.'
         }
         [Windows.Forms.Application]::DoEvents()
         if ($script:cancelled -or [DateTime]::UtcNow -gt $end) {
-            throw 'Cierra DynamicBar desde su bandeja y vuelve a intentar. La app anterior se conserva.'
+            throw 'Cierra Nunvi desde su bandeja y vuelve a intentar. La app anterior se conserva.'
         }
         Start-Sleep -Milliseconds 100
         [NativeUpdateExit]::Request()
@@ -170,8 +170,8 @@ function Install-App([string]$payload, $release) {
         throw 'Ya tienes una version posterior instalada. No se permite bajar de version.'
     }
     if ([Windows.Forms.MessageBox]::Show(
-        "Se reiniciara DynamicBar. Guarda antes cualquier texto que aun no hayas anadido a la bandeja.`n`nTus archivos guardados, recordatorios y ajustes se conservan.",
-        'Instalar DynamicBar', 'OKCancel', 'Information') -ne 'OK') { return }
+        "Se reiniciara Nunvi. Guarda antes cualquier texto que aun no hayas anadido a la bandeja.`n`nTus archivos guardados, recordatorios y ajustes se conservan.",
+        'Instalar Nunvi', 'OKCancel', 'Information') -ne 'OK') { return }
     Validate-App $payload $release.version
     if ($script:cancelled) { throw 'Operacion cancelada.' }
     Wait-AppExit
@@ -181,12 +181,7 @@ function Install-App([string]$payload, $release) {
     $privacySnapshot=$null
     try {
         if ($Mode -eq 'Install') { $privacySnapshot=Set-LyricsPreference (Split-Path $profileLock -Parent) $lyricsChoice.Checked }
-        $shell = New-Object -ComObject WScript.Shell
-        $shortcut = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'DynamicBar nativo.lnk'))
-        $shortcut.TargetPath = $target
-        $shortcut.WorkingDirectory = $installDir
-        $shortcut.Description = 'DynamicBar - musica y tareas'
-        $shortcut.Save()
+        Set-AppShortcut ([Environment]::GetFolderPath('Programs')) $target $installDir
         Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null
     } catch {
         if ([IO.File]::Exists($target + '.previous')) {
@@ -197,15 +192,19 @@ function Install-App([string]$payload, $release) {
         throw 'No se pudo abrir la nueva version. Se recupero la anterior si habia una copia instalada.'
     }
     $script:release = $null
-    $status.Text = "DynamicBar $($release.version) instalado. Ya puedes usar el acceso de Inicio."
+    $status.Text = "Nunvi $($release.version) instalado. Ya puedes usar el acceso de Inicio."
     $action.Enabled = $false
     $script:installed = $true
 }
 
 # Importing the functions lets offline tests exercise the real downloader without opening a window.
 if ($MyInvocation.InvocationName -eq '.') { return }
-
 try {
+    if ($Mode -eq 'Shortcut') {
+        if ([IO.Path]::GetFullPath($Source) -ine [IO.Path]::GetFullPath($target)) { throw 'Solo se migra el acceso de la app instalada.' }
+        Set-AppShortcut ([Environment]::GetFolderPath('Programs')) $target $installDir
+        return
+    }
     if ($CurrentVersion -notmatch '^\d+\.\d+\.\d+$' -or !(Test-Path -LiteralPath $Source -PathType Leaf)) { throw 'Origen de instalacion no valido.' }
     [IO.Directory]::CreateDirectory($stateDir) | Out-Null
     try { $lock = [IO.File]::Open((Join-Path $stateDir 'update.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
@@ -213,7 +212,7 @@ try {
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
-    $client.DefaultRequestHeaders.UserAgent.ParseAdd("DynamicBar-Native/$CurrentVersion")
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd("Nunvi-Native/$CurrentVersion")
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -235,13 +234,13 @@ public static class NativeUpdateExit {
 }
 '@
     $form = [Windows.Forms.Form]::new()
-    $form.Text = 'DynamicBar - actualizaciones'
+    $form.Text = 'Nunvi - actualizaciones'
     $form.ClientSize = [Drawing.Size]::new(480, 330)
     $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false
     $form.StartPosition = 'CenterScreen'
     $form.Font = [Drawing.Font]::new('Segoe UI', 10)
     $heading = [Windows.Forms.Label]::new()
-    $heading.Text = if ($Mode -eq 'Install') { 'Instalar DynamicBar' } else { 'Actualizaciones de DynamicBar' }
+    $heading.Text = if ($Mode -eq 'Install') { 'Instalar Nunvi' } else { 'Actualizaciones de Nunvi' }
     $heading.Font = [Drawing.Font]::new('Segoe UI', 15, [Drawing.FontStyle]::Bold)
     $heading.SetBounds(22, 18, 436, 32)
     $versionLabel = [Windows.Forms.Label]::new()
@@ -275,9 +274,9 @@ public static class NativeUpdateExit {
         $policy.Multiline=$true; $policy.ReadOnly=$true; $policy.ScrollBars='Vertical'
         $policy.SetBounds(24,94,430,200)
         $policy.Text=@'
-PRIVACIDAD DE DYNAMICBAR
+PRIVACIDAD DE NUNVI
 
-La app guarda Bandeja, recordatorios y ajustes en este equipo. Copias y Avisos requieren activacion expresa y mantienen un historial de sesion; ese contenido no se envia a DynamicBar ni a LRCLIB.
+La app guarda Bandeja, recordatorios y ajustes en este equipo. Copias y Avisos requieren activacion expresa y mantienen un historial de sesion; ese contenido no se envia a Nunvi ni a LRCLIB.
 
 Si permites las letras, LRCLIB recibe titulo, artista y duracion de la cancion para buscarlas. Tambien recibe la IP y los datos normales de HTTPS, con nombre/version de la app y URL de contacto. No necesita tu cuenta de musica. Desmarca la opcion inferior para evitar estas consultas; puedes cambiarla despues en Ajustes. Una consulta ya enviada puede terminar al desactivar.
 
@@ -322,9 +321,9 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
             $script:verifiedKey = $key
             if (Test-NewerVersion $release.version $effectiveVersion) {
                 $script:release = $release
-                $status.Text = "Disponible: DynamicBar $($release.version)."
+                $status.Text = "Disponible: Nunvi $($release.version)."
                 if ($release.PSObject.Properties['notes']) { $status.Text += "`n" + $release.notes }
-            } else { $status.Text = "Estas al dia. DynamicBar $effectiveVersion es tu version actual." }
+            } else { $status.Text = "Estas al dia. Nunvi $effectiveVersion es tu version actual." }
         } catch { $status.Text = $_.Exception.Message }
         finally { Set-Busy $false }
     })
@@ -353,7 +352,7 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
     $form.Add_FormClosing({ param($sender, $eventArgs) if ($script:busy) { $eventArgs.Cancel = $true; $script:cancelled = $true } })
     [void]$form.ShowDialog()
 } catch {
-    [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'DynamicBar', 'OK', 'Error')
+    [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Nunvi', 'OK', 'Error')
 } finally {
     if ($client) { $client.Dispose() }
     if ($lock) { $lock.Dispose() }

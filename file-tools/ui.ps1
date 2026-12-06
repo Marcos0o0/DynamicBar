@@ -54,7 +54,7 @@ try {
     $script:mutex=[Threading.Mutex]::new($false,'Local\DynamicBar.FileTools')
     try {$script:ownsMutex=$script:mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$script:ownsMutex=$true}
     if (!$script:ownsMutex) {throw 'Ya hay una ventana de acciones de archivo abierta.'}
-    $form=[Windows.Forms.Form]::new();$form.Text='DynamicBar - acciones de archivo'
+    $form=[Windows.Forms.Form]::new();$form.Text='Nunvi - acciones de archivo'
     $form.ClientSize=[Drawing.Size]::new(540,328);$form.StartPosition='CenterScreen';$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false
     $form.Font=[Drawing.Font]::new('Segoe UI',10)
     $heading=[Windows.Forms.Label]::new();$heading.SetBounds(22,18,496,36);$heading.Font=[Drawing.Font]::new('Segoe UI',16,[Drawing.FontStyle]::Bold)
@@ -107,7 +107,7 @@ try {
         return
     }
     [void]$form.ShowDialog()
-} catch {if ($SelfCheck) {throw};[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'DynamicBar','OK','Error')}
+} catch {if ($SelfCheck) {throw};[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Nunvi','OK','Error')}
 finally {
     if ($timer) {$timer.Stop();$timer.Dispose()}
     if ($script:worker) {$script:state.Cancel=$true;$script:worker.Stop();$script:worker.Dispose()}

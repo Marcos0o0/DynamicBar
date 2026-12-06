@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3" xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap uap3 uap10 rescap">
   <Identity Name="DynamicBar.NativePreview" Publisher="{{PUBLISHER}}" Version="{{VERSION}}" ProcessorArchitecture="x64" />
-  <Properties><DisplayName>DynamicBar</DisplayName><PublisherDisplayName>DynamicBar</PublisherDisplayName><Logo>Assets\Logo150.png</Logo><uap10:AllowExternalContent>true</uap10:AllowExternalContent></Properties>
+  <Properties><DisplayName>Nunvi</DisplayName><PublisherDisplayName>Nunvi</PublisherDisplayName><Logo>Assets\Logo150.png</Logo><uap10:AllowExternalContent>true</uap10:AllowExternalContent></Properties>
   <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
   <Resources><Resource Language="es-CL" /></Resources>
-  <Applications><Application Id="App" Executable="DynamicBar.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App"><uap:VisualElements AppListEntry="none" DisplayName="DynamicBar" Description="Música y tareas en una barra" BackgroundColor="transparent" Square150x150Logo="Assets\Logo150.png" Square44x44Logo="Assets\Logo44.png" /></Application></Applications>
+  <Applications><Application Id="App" Executable="DynamicBar.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App"><uap:VisualElements AppListEntry="none" DisplayName="Nunvi" Description="MÃºsica y tareas en una barra" BackgroundColor="transparent" Square150x150Logo="Assets\Logo150.png" Square44x44Logo="Assets\Logo44.png" /></Application></Applications>
   <Capabilities><rescap:Capability Name="runFullTrust" /><rescap:Capability Name="unvirtualizedResources" /><uap3:Capability Name="userNotificationListener" /></Capabilities>
 </Package>

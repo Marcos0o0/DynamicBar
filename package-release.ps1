@@ -1,4 +1,4 @@
-param([switch]$SkipBuild, [string]$Notes = 'Instalacion por usuario y actualizaciones desde DynamicBar.', [string]$PreparedExecutable)
+param([switch]$SkipBuild, [string]$Notes = 'Instalacion por usuario y actualizaciones desde Nunvi.', [string]$PreparedExecutable)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 . (Join-Path $root 'updates/core.ps1')

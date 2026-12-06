@@ -161,7 +161,7 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("DynamicBar Native Preview: {error}");
+            eprintln!("Nunvi: {error}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -203,7 +203,7 @@ fn check(trace_motion: bool) -> windows::core::Result<()> {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("DynamicBar Native Preview requires Windows.");
+    eprintln!("Nunvi requires Windows.");
 }
 
 #[cfg(all(windows, test))]

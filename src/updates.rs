@@ -29,6 +29,36 @@ fn write_script(path: &Path, contents: &str) -> io::Result<()> {
 }
 
 pub fn launch(install: bool) -> io::Result<()> {
+    launch_mode(if install { "Install" } else { "Check" })
+}
+
+pub fn migrate_shortcut() -> io::Result<()> {
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Programs, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+    };
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return Ok(());
+    };
+    let installed = PathBuf::from(local).join("Programs/DynamicBarNative/DynamicBar.exe");
+    if !std::env::current_exe()?
+        .as_os_str()
+        .eq_ignore_ascii_case(installed.as_os_str())
+    {
+        return Ok(());
+    }
+    let raw = unsafe { SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None) }
+        .map_err(io::Error::other)?;
+    let programs = unsafe { raw.to_string() }.map_err(io::Error::other);
+    unsafe { CoTaskMemFree(Some(raw.0.cast())) };
+    if !PathBuf::from(programs?).join("Nunvi.lnk").exists() {
+        // The 0.3 updater creates its old shortcut. Migrate once on the installed app's first run.
+        launch_mode("Shortcut")?;
+    }
+    Ok(())
+}
+
+fn launch_mode(mode: &str) -> io::Result<()> {
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LocalAppData no disponible"))?
@@ -59,7 +89,7 @@ pub fn launch(install: bool) -> io::Result<()> {
             ])
             .arg(helper.join("ui.ps1"))
             .arg("-Mode")
-            .arg(if install { "Install" } else { "Check" })
+            .arg(mode)
             .arg("-Source")
             .arg(std::env::current_exe()?)
             .arg("-CurrentVersion")

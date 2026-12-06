@@ -42,6 +42,8 @@ jobs:
         run: |
           ./tests/installer-privacy.test.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/branding.test.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cargo=Get-Content Cargo.toml -Raw
           if ($cargo -notmatch '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Missing version' }
           ./tests/signing-metadata.test.ps1 -Binary ./target/release/dynamicbar-native-preview.exe -ExpectedVersion $Matches[1]
@@ -50,7 +52,7 @@ jobs:
       - name: Store unsigned build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: DynamicBar-Windows-x64-unsigned
+          name: Nunvi-Windows-x64-unsigned
           path: |
             release/*/*.exe
             release/*/latest.json

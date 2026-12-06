@@ -26,7 +26,7 @@ function Update-StartupView {
     $state.Text=if ($value -ceq $startupCommand) {'Activado para tu usuario. Windows puede retrasar el inicio.'} elseif ($null -eq $value) {'Desactivado. No se iniciara automaticamente.'} else {'Existe otra configuracion de inicio con este nombre. No se modificara.'}
     $apply.Text=if ($value -ceq $startupCommand) {'Desactivar inicio'} else {'Activar inicio'}
     $apply.Enabled=(Test-Path -LiteralPath $target -PathType Leaf) -and ($null -eq $value -or $value -ceq $startupCommand)
-    if (!(Test-Path -LiteralPath $target -PathType Leaf)) {$state.Text='Instala primero DynamicBar desde Ajustes. El inicio automatico usa la instalacion fija.'}
+    if (!(Test-Path -LiteralPath $target -PathType Leaf)) {$state.Text='Instala primero Nunvi desde Ajustes. El inicio automatico usa la instalacion fija.'}
 }
 function Start-Brightness($id='', [int]$level=-1) {
     if ($script:worker) {return}
@@ -41,9 +41,9 @@ function Start-Brightness($id='', [int]$level=-1) {
 try {
     $script:mutex=[Threading.Mutex]::new($false,('Local\DynamicBar.PCTools.'+$Mode))
     try {$script:ownsMutex=$script:mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$script:ownsMutex=$true}
-    if (!$script:ownsMutex) {throw 'Este control de DynamicBar ya esta abierto.'}
+    if (!$script:ownsMutex) {throw 'Este control de Nunvi ya esta abierto.'}
     $form=[Windows.Forms.Form]::new()
-    $form.Text=if ($Mode -eq 'Brightness') {'DynamicBar - brillo'} else {'DynamicBar - inicio con Windows'}
+    $form.Text=if ($Mode -eq 'Brightness') {'Nunvi - brillo'} else {'Nunvi - inicio con Windows'}
     $form.ClientSize=[Drawing.Size]::new(500,300)
     $form.StartPosition='CenterScreen';$form.FormBorderStyle='FixedDialog';$form.MaximizeBox=$false
     $form.Font=[Drawing.Font]::new('Segoe UI',10)
@@ -51,7 +51,7 @@ try {
     $title.Font=[Drawing.Font]::new('Segoe UI',16,[Drawing.FontStyle]::Bold)
     $title.Text=if ($Mode -eq 'Brightness') {'Brillo de pantalla'} else {'Inicio con Windows'}
     $description=[Windows.Forms.Label]::new();$description.SetBounds(24,64,452,46)
-    $description.Text=if ($Mode -eq 'Brightness') {'Selecciona una pantalla compatible. El cambio solo se aplica al pulsar Aplicar.'} else {'Abrir DynamicBar al iniciar tu sesion. Puedes desactivarlo aqui cuando quieras; no requiere administrador.'}
+    $description.Text=if ($Mode -eq 'Brightness') {'Selecciona una pantalla compatible. El cambio solo se aplica al pulsar Aplicar.'} else {'Abrir Nunvi al iniciar tu sesion. Puedes desactivarlo aqui cuando quieras; no requiere administrador.'}
     $displays=[Windows.Forms.ComboBox]::new();$displays.SetBounds(24,116,300,30);$displays.DropDownStyle='DropDownList'
     $number=[Windows.Forms.NumericUpDown]::new();$number.SetBounds(340,116,100,30);$number.Minimum=0;$number.Maximum=100;$number.Increment=5
     $state=[Windows.Forms.Label]::new();$state.SetBounds(24,162,452,68)
@@ -136,7 +136,7 @@ function Invoke-CimMethod {param($InputObject,$MethodName,$Arguments,$OperationT
         $form.Add_Shown({Start-Brightness})
     }
     [void]$form.ShowDialog()
-} catch {if ($SelfCheck) {throw};[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'DynamicBar','OK','Error')}
+} catch {if ($SelfCheck) {throw};[void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Nunvi','OK','Error')}
 finally {
     if ($timer) {$timer.Stop();$timer.Dispose()}
     if ($script:worker) {

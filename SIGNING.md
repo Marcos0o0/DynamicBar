@@ -12,7 +12,7 @@ Responsable propuesto de mantenimiento, revisión y aprobación de entregas: [Ma
 - Verificar autenticación multifactor en las cuentas GitHub/SignPath del responsable.
 - Metadatos PE de producto y versión añadidos al código local y comprobados mediante FileVersionInfo; falta publicar la compilación verificada. app.manifest no sustituye VERSIONINFO.
 - Comprobar el workflow de GitHub Actions que compila y almacena el artefacto sin firma en runners alojados por GitHub.
-- Privacidad visible y elección de LRCLIB añadidas al instalador y Ajustes en el código local; la beta publicada 0.3.0 todavía no las incorpora. Ver [PRIVACY.md](PRIVACY.md).
+- Privacidad visible y elección de LRCLIB incluidas en el instalador y Ajustes de Nunvi 0.4.0; la beta anterior 0.3.0 no las incorpora. Ver [PRIVACY.md](PRIVACY.md).
 - Solicitar SignPath y esperar revisión; el servicio puede exigir trayectoria verificable. No hay aprobación ni certificado garantizados.
 - Después de su aceptación, instalar su integración y configurar proyecto, política, aprobador y secreto de envío en GitHub.
 - Verificar la firma devuelta, generar tamaño/SHA256 después de firmar y publicar una nueva versión. No sustituir 0.3.0 con otros bytes.

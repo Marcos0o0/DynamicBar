@@ -106,9 +106,9 @@ pub fn explain_existing() {
         MessageBoxW(
             None,
             w!(
-                "DynamicBar ya está abierto o iniciándose. Si es una vista previa anterior, sal de ella desde su icono de bandeja y vuelve a abrir este acceso. No se cerró ninguna ventana ni se modificó su contenido."
+                "Nunvi ya está abierto o iniciándose. Si es una vista previa anterior, sal de ella desde su icono de bandeja y vuelve a abrir este acceso. No se cerró ninguna ventana ni se modificó su contenido."
             ),
-            w!("DynamicBar"),
+            w!("Nunvi"),
             MB_OK | MB_ICONINFORMATION,
         );
     }
@@ -123,7 +123,7 @@ pub fn explain_failure(error: &io::Error) {
         MessageBoxW(
             None,
             PCWSTR(text.as_ptr()),
-            w!("DynamicBar"),
+            w!("Nunvi"),
             MB_OK | MB_ICONERROR,
         );
     }

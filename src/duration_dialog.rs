@@ -51,7 +51,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             crate::dialog_theme::apply(hwnd, IDOK.0);
             SetWindowLongPtrW(hwnd, USER, l.0);
             if (*(l.0 as *const Context)).reminder {
-                let _ = SetWindowTextW(hwnd, windows::core::w!("DynamicBar · Recordar en…"));
+                let _ = SetWindowTextW(hwnd, windows::core::w!("Nunvi · Recordar en…"));
                 let _ = SetDlgItemTextW(
                     hwnd,
                     997,
@@ -150,7 +150,7 @@ fn template() -> Vec<u32> {
     );
     dword(&mut out, 0);
     out.extend([items.len() as u16, 0, 0, 280, 148, 0, 0]);
-    text(&mut out, "DynamicBar · Duración");
+    text(&mut out, "Nunvi · Duración");
     out.push(10);
     text(&mut out, "Segoe UI");
     for (id, class, style, rect, caption) in items {

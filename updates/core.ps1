@@ -137,6 +137,22 @@ function Read-ExecutableVersion([string]$path) {
     } finally { Remove-AppDiagnostic $diagnostic }
 }
 
+function Set-AppShortcut([string]$programs, [string]$target, [string]$directory) {
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut((Join-Path $programs 'Nunvi.lnk'))
+    $shortcut.TargetPath = $target
+    $shortcut.WorkingDirectory = $directory
+    $shortcut.Description = 'Nunvi - musica y tareas'
+    $shortcut.Save()
+    $legacy = Join-Path $programs 'DynamicBar nativo.lnk'
+    if ([IO.File]::Exists($legacy)) {
+        $previous = $shell.CreateShortcut($legacy)
+        if ($previous.TargetPath -and [IO.Path]::GetFullPath($previous.TargetPath) -eq [IO.Path]::GetFullPath($target)) {
+            [IO.File]::Delete($legacy)
+        }
+    }
+}
+
 function Read-Release([string]$json) {
     if ($json.Length -gt 16384) { throw 'El anuncio de la version es demasiado grande.' }
     $r = $json | ConvertFrom-Json
@@ -144,7 +160,7 @@ function Read-Release([string]$json) {
         if (!$r.PSObject.Properties[$field]) { throw 'Anuncio de version incompleto.' }
     }
     if ($r.schema -cne 1 -or $r.app -cne 'dynamicbar-native' -or $r.arch -cne 'x64') {
-        throw 'Esta version no corresponde a DynamicBar nativo para Windows x64.'
+        throw 'Esta version no corresponde a Nunvi para Windows x64.'
     }
     if ($r.version -isnot [string] -or $r.version -cnotmatch '^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})$') {
         throw 'Numero de version no valido.'

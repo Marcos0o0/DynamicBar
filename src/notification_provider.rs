@@ -35,8 +35,8 @@ pub enum Installation {
 impl Installation {
     pub fn problem(self) -> Option<&'static str> {
         match self {
-            Self::Packaged => None,
-            Self::Portable => Some("Recepción de Windows no disponible en esta beta EXE."),
+            // Unpackaged Windows may allow polling even when event registration is unavailable.
+            Self::Packaged | Self::Portable => None,
             Self::Unavailable => Some("No se pudo comprobar la instalación. Vuelve a intentar."),
         }
     }
@@ -254,12 +254,7 @@ mod tests {
             Installation::Unavailable
         );
         assert!(Installation::Packaged.problem().is_none());
-        assert!(
-            Installation::Portable
-                .problem()
-                .unwrap()
-                .contains("beta EXE")
-        );
+        assert!(Installation::Portable.problem().is_none());
         assert!(Installation::Unavailable.problem().is_some());
     }
     #[test]

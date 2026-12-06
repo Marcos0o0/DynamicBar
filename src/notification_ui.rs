@@ -215,8 +215,6 @@ fn reception_action(demo: bool, state: &State) -> (&'static str, bool) {
         ("Esperando permiso…", false)
     } else if state.worker.is_some() {
         ("Pausar recepción", !demo)
-    } else if state.installation == Some(Installation::Portable) {
-        ("Recepción no disponible", false)
     } else {
         ("Activar recepción…", !demo)
     }
@@ -420,8 +418,6 @@ fn selection(hwnd: HWND, c: &Context) {
                     "Esperando el permiso de Windows. Cerrar cancela esta solicitud."
                 } else if s.worker.is_some() {
                     "Esperando avisos nuevos. No se carga el historial anterior de Windows; las apps silenciadas no aparecen."
-                } else if s.installation == Some(Installation::Portable) {
-                    "Esta beta EXE no recibe avisos de Windows.\r\n\r\nLos recordatorios de DynamicBar funcionan por separado. No se ha solicitado permiso a Windows."
                 } else if s.installation == Some(Installation::Unavailable) {
                     "No se pudo comprobar la instalación. Vuelve a pulsar Activar recepción para reintentar; no se ha solicitado permiso."
                 } else {
@@ -493,13 +489,9 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
         GetClientRect(hwnd, &mut bounds)?;
         let (width, height) = (bounds.right, bounds.bottom);
         let empty = c.ids.is_empty();
-        let (private, receiving, can_start) = STATE.with(|s| {
+        let (private, receiving) = STATE.with(|s| {
             let s = s.borrow();
-            (
-                s.history.private,
-                s.worker.is_some(),
-                s.installation != Some(Installation::Portable),
-            )
+            (s.history.private, s.worker.is_some())
         });
         let chosen = selected(hwnd, c).is_some();
         let left = (width - s(16)) * 42 / 100;
@@ -514,7 +506,7 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
             (LIST, !empty),
             (READ, chosen),
             (SHOW, chosen && private && !c.reveal),
-            (ACTIVATE, empty && !c.demo && !receiving && can_start),
+            (ACTIVATE, empty && !c.demo && !receiving),
         ] {
             crate::controls::visibility(GetDlgItem(Some(hwnd), id)?, show);
         }
@@ -569,7 +561,7 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
         }
         crate::controls::visibility(
             GetDlgItem(Some(hwnd), STATUS)?,
-            !empty || c.demo || receiving || !can_start,
+            !empty || c.demo || receiving,
         );
         let content = GetDlgItem(Some(hwnd), CONTENT)?;
         let style = GetWindowLongPtrW(content, GWL_STYLE) as u32;
@@ -678,8 +670,6 @@ fn refresh_content(hwnd: HWND, c: &mut Context, keep_reveal: bool) {
                 STATUS,
                 &if c.demo {
                     "Demostración · sin recepción real".to_owned()
-                } else if s.installation == Some(Installation::Portable) {
-                    "Beta EXE · sin recepción de Windows".to_owned()
                 } else if s.worker.is_none()
                     && s.request.is_none()
                     && s.status != "Pausado · pulsa Activar para solicitar acceso a Windows"
@@ -968,7 +958,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 if MessageBoxW(
                     Some(hwnd),
                     w!(
-                        "¿Vaciar solo la lista de DynamicBar? El Centro de notificaciones de Windows se conserva."
+                        "¿Vaciar solo la lista de Nunvi? El Centro de notificaciones de Windows se conserva."
                     ),
                     w!("Vaciar avisos"),
                     MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
@@ -1141,7 +1131,7 @@ fn template() -> Vec<u32> {
     );
     dword(&mut out, 0);
     out.extend([items.len() as u16, 0, 0, 390, 356, 0, 0]);
-    text(&mut out, "DynamicBar · Avisos");
+    text(&mut out, "Nunvi · Avisos");
     out.push(10);
     text(&mut out, "Segoe UI");
     for (id, class, style, rect, caption) in items {
@@ -1342,7 +1332,9 @@ pub fn render(path: &std::path::Path, empty: bool) -> Result<()> {
                 STATE.with(|s| {
                     let mut s = s.borrow_mut();
                     s.installation = Some(installation);
-                    s.status = installation.problem().unwrap();
+                    s.status = installation
+                        .problem()
+                        .unwrap_or("Recepción pausada · historial conservado en esta sesión");
                 });
                 refresh(hwnd, &mut c);
                 if installation == Installation::Portable
@@ -1354,11 +1346,10 @@ pub fn render(path: &std::path::Path, empty: bool) -> Result<()> {
                     )?;
                 }
                 let len = GetWindowTextW(control, &mut content).max(0) as usize;
+                let displayed = String::from_utf16_lossy(&content[..len]);
                 assert!(
-                    String::from_utf16_lossy(&content[..len])
-                        .contains("no se ha solicitado permiso")
-                        || String::from_utf16_lossy(&content[..len])
-                            .contains("No se ha solicitado permiso")
+                    displayed.contains("no se ha solicitado permiso")
+                        || displayed.contains("recepción está pausada")
                 );
                 assert!(
                     STATE.with(|s| s.borrow().request.is_none() && s.borrow().worker.is_none())
@@ -1715,15 +1706,17 @@ mod beta_preflight_tests {
 mod beta_reception_action_tests {
     use super::*;
     #[test]
-    fn portable_beta_does_not_offer_reception_in_any_surface() {
+    fn portable_beta_offers_explicit_reception_without_starting_a_reader() {
         let state = State {
             installation: Some(Installation::Portable),
             ..State::default()
         };
         assert_eq!(
             reception_action(false, &state),
-            ("Recepción no disponible", false)
+            ("Activar recepción…", true)
         );
+        assert!(state.request.is_none() && state.worker.is_none());
+        assert!(!reception_action(true, &state).1);
     }
     #[test]
     fn unknown_installation_is_retriable_but_demo_is_not() {

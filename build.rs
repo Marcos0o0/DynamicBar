@@ -29,11 +29,11 @@ BEGIN
   BLOCK "040904b0"
   BEGIN
    VALUE "CompanyName", "Marcos0o0\0"
-   VALUE "FileDescription", "DynamicBar Beta\0"
+   VALUE "FileDescription", "Nunvi Beta\0"
    VALUE "FileVersion", "{version}\0"
    VALUE "InternalName", "DynamicBar\0"
    VALUE "OriginalFilename", "DynamicBar.exe\0"
-   VALUE "ProductName", "DynamicBar\0"
+   VALUE "ProductName", "Nunvi\0"
    VALUE "ProductVersion", "{version}\0"
    VALUE "LegalCopyright", "Copyright (C) 2026 Marcos0o0. GPL-3.0-only.\0"
   END
