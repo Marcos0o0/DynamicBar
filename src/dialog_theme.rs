@@ -547,7 +547,11 @@ unsafe fn paint_list(owner: HWND, item: &DRAWITEMSTRUCT) {
                 };
                 SetTextColor(dc, ink);
                 SetBkMode(dc, TRANSPARENT);
-                edges.left += 8;
+                edges.left += if item.CtlID == 1101 {
+                    crate::controls::scale(34, GetDpiForWindow(item.hwndItem).max(96))
+                } else {
+                    8
+                };
                 edges.right -= 8;
                 let color = if dark {
                     INK

@@ -2,7 +2,7 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Código **0.4.9** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Código **0.4.10** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
 
 **Notificaciones de otras apps:** recepción automática con permiso de Windows; al abrir la sección se solicita si falta. Se puede desactivar desde Ajustes → Copias y notificaciones. El EXE permite intentar la recepción sin identidad de paquete, como el puente de Electron; si no hay suscripción a eventos utiliza consulta cada tres segundos, solo mientras está activado. Windows puede denegar el acceso o no admitirlo en ese equipo; la recepción real sigue pendiente de prueba manual. La demo no lee notificaciones reales. El historial anterior se ignora y el contenido está oculto inicialmente.
 
@@ -60,3 +60,5 @@ Bloque local **0.4.4**: cambio de tamaño compacto con resorte amortiguado; glow
 0.4.8: Ajustes → Esquinas permite elegir rectas, suaves (contorno original), redondas o muy redondas, con miniatura de vista previa. Guardar aplica y Cancelar conserva. Silueta, glow, máscara y apertura comparten el mismo contorno también en los laterales.
 
 0.4.9: un archivo temporal descargado bloqueado por Windows o antivirus ya no interrumpe el cierre de la actualización ni deja los botones ocupados. El fallo de limpieza no altera el resultado de la instalación; se reintenta al cerrar el actualizador.
+
+0.4.10: Notificaciones identifica la app por su logo local cuando Windows lo facilita, tanto en el aviso breve como en la lista; fallback de inicial/campana. La campana azul con contador y ayuda al pasar el puntero sustituye al punto sin etiqueta. Iconos cacheados en memoria; no se consulta internet ni se revela contenido privado para identificarlos.

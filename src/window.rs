@@ -672,6 +672,8 @@ impl App {
         );
         self.renderer
             .set_corner_rounding(self.preferences.corner_rounding);
+        self.renderer
+            .set_notice_logo(crate::notification_ui::preview_logo());
         self.renderer.set_mixer(self.mixer_active);
         let dock = self.current_dock();
         self.renderer.set_dock(dock);
@@ -892,6 +894,8 @@ impl App {
         );
         self.renderer
             .set_corner_rounding(self.preferences.corner_rounding);
+        self.renderer
+            .set_notice_logo(crate::notification_ui::preview_logo());
         self.renderer.set_mixer(self.mixer_active);
         self.renderer.set_glow_phase(self.glow_motion.seconds());
         self.renderer.set_accent(self.preferences.accent);
@@ -1328,6 +1332,13 @@ impl App {
                 }
             }
         }
+        self.controls.notification_tip(
+            bounds.width,
+            bounds.height,
+            dpi,
+            dock != Dock::Top,
+            !full && notice_count > 0,
+        );
         self.full = full;
         self.layout = Some((bounds, dpi));
         self.schedule_system();
@@ -5287,7 +5298,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             WM_MOUSELEAVE if app.position_drag.is_none() => app.left(),
             WM_LBUTTONUP if !app.pinned => {
                 let (unread,preview,_)=crate::notification_ui::summary();
-                let notice_hit=app.layout.is_some_and(|(b,dpi)| (l.0&0xffff)as i32>b.width-scale(40,dpi) && ((l.0>>16)&0xffff)as i32>=scale(25,dpi));
+                let notice_hit=app.layout.is_some_and(|(b,dpi)| (l.0&0xffff)as i32>b.width-scale(60,dpi) && ((l.0>>16)&0xffff)as i32>=if app.current_dock()==Dock::Top {scale(20,dpi)}else{b.height-scale(55,dpi)});
                 if preview.is_some() || unread>0 && notice_hit {
                     let _=unsafe{PostMessageW(Some(hwnd),NOTICES_OPEN,WPARAM(0),LPARAM(0))};
                     return true;

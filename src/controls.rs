@@ -60,6 +60,7 @@ pub fn set_reduce_motion(value: bool) {
 
 #[derive(Default)]
 pub struct Controls {
+    notice_tip: std::cell::Cell<Option<(i32, i32, u32, bool)>>,
     buttons: [HWND; 4],
     volume_label: HWND,
     pub volume: HWND,
@@ -85,6 +86,54 @@ pub struct Controls {
 }
 
 impl Controls {
+    pub fn notification_tip(&self, width: i32, height: i32, dpi: u32, side: bool, visible: bool) {
+        let key = visible.then_some((width, height, dpi, side));
+        if self.notice_tip.get() == key || self.tips.is_invalid() {
+            return;
+        }
+        unsafe {
+            let Ok(parent) = GetParent(self.scratch) else {
+                return;
+            };
+            let mut tool = TTTOOLINFOW {
+                cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+                hwnd: parent,
+                uId: 42,
+                ..Default::default()
+            };
+            SendMessageW(
+                self.tips,
+                TTM_DELTOOLW,
+                None,
+                Some(LPARAM(&tool as *const TTTOOLINFOW as isize)),
+            );
+            if visible {
+                tool.uFlags = TTF_SUBCLASS;
+                tool.rect = RECT {
+                    left: width - scale(60, dpi),
+                    right: width,
+                    top: if side {
+                        height - scale(55, dpi)
+                    } else {
+                        scale(20, dpi)
+                    },
+                    bottom: height,
+                };
+                tool.lpszText = windows::core::PWSTR(
+                    w!("Notificaciones pendientes. Haz clic en la campana para verlas.")
+                        .0
+                        .cast_mut(),
+                );
+                SendMessageW(
+                    self.tips,
+                    TTM_ADDTOOLW,
+                    None,
+                    Some(LPARAM(&tool as *const TTTOOLINFOW as isize)),
+                );
+            }
+        }
+        self.notice_tip.set(key);
+    }
     pub fn new(parent: HWND, instance: HINSTANCE) -> Result<Self> {
         unsafe {
             let _ = InitCommonControlsEx(&INITCOMMONCONTROLSEX {

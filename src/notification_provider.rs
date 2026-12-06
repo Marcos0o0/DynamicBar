@@ -25,6 +25,103 @@ use windows::{
 };
 use windows_future::AsyncStatus;
 
+type LogoCache = VecDeque<(String, Option<Arc<crate::media::Cover>>)>;
+static LOGOS: std::sync::OnceLock<Mutex<LogoCache>> = std::sync::OnceLock::new();
+pub fn logo(id: &str) -> Option<Arc<crate::media::Cover>> {
+    LOGOS
+        .get()?
+        .lock()
+        .ok()?
+        .iter()
+        .find(|(key, _)| key == id)?
+        .1
+        .clone()
+}
+pub fn clear_logos() {
+    if let Some(cache) = LOGOS.get()
+        && let Ok(mut cache) = cache.lock()
+    {
+        cache.clear();
+    }
+}
+pub fn check_logo_cache() {
+    clear_logos();
+    let cover = Arc::new(crate::media::Cover {
+        width: 2,
+        height: 2,
+        pixels: [0, 80, 120, 128].repeat(4),
+    });
+    LOGOS
+        .get_or_init(|| Mutex::new(VecDeque::new()))
+        .lock()
+        .unwrap()
+        .push_back(("synthetic-logo".into(), Some(cover.clone())));
+    assert!(Arc::ptr_eq(&logo("synthetic-logo").unwrap(), &cover));
+    assert!(logo("missing-app").is_none());
+    clear_logos();
+    assert!(logo("synthetic-logo").is_none());
+}
+fn remember_logo(id: &str, info: &windows::ApplicationModel::AppDisplayInfo, stop: &AtomicBool) {
+    let cache = LOGOS.get_or_init(|| Mutex::new(VecDeque::new()));
+    if cache.lock().unwrap().iter().any(|(key, _)| key == id) {
+        return;
+    }
+    let loaded = (|| -> Result<crate::media::Cover> {
+        use windows::{
+            Foundation::Size,
+            Storage::Streams::{Buffer, DataReader, InputStreamOptions},
+        };
+        let deadline = Instant::now() + Duration::from_millis(350);
+        let timed_out = || stop.load(Ordering::Acquire) || Instant::now() >= deadline;
+        let reference = info.GetLogo(Size {
+            Width: 48.0,
+            Height: 48.0,
+        })?;
+        let open = reference.OpenReadAsync()?;
+        while open.Status()? == AsyncStatus::Started {
+            if timed_out() {
+                let _ = open.Cancel();
+                return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                    0x800705b4u32 as i32,
+                )));
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let stream = open.GetResults()?;
+        let size = stream.Size()?;
+        if size == 0 || size > 512 * 1024 {
+            return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                0x80070057u32 as i32,
+            )));
+        }
+        let read = stream.ReadAsync(
+            &Buffer::Create(size as u32)?,
+            size as u32,
+            InputStreamOptions::None,
+        )?;
+        while read.Status()? == AsyncStatus::Started {
+            if timed_out() {
+                let _ = read.Cancel();
+                return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                    0x800705b4u32 as i32,
+                )));
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let buffer = read.GetResults()?;
+        let mut bytes = vec![0; buffer.Length()? as usize];
+        DataReader::FromBuffer(&buffer)?.ReadBytes(&mut bytes)?;
+        crate::media::decode_cover(&bytes)
+    })()
+    .ok()
+    .map(Arc::new);
+    let mut cache = cache.lock().unwrap();
+    if cache.len() == 32 {
+        cache.pop_front();
+    }
+    cache.push_back((id.into(), loaded));
+}
+
 pub const MESSAGE: u32 = WM_APP + 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Installation {
@@ -179,6 +276,7 @@ fn fetch(listener: &UserNotificationListener, stop: &AtomicBool) -> Result<Vec<N
     }
     let items = operation.GetResults()?;
     let mut found = vec![];
+    let logo_budget = Instant::now() + Duration::from_millis(700);
     for index in 0..items.Size()?.min(512) {
         if stop.load(Ordering::Acquire) {
             break;
@@ -206,15 +304,22 @@ fn fetch(listener: &UserNotificationListener, stop: &AtomicBool) -> Result<Vec<N
                 .filter_map(|i| texts.GetAt(i).ok()?.Text().ok())
                 .map(|text| text.to_string_lossy());
             let body = dynamicbar_native_preview::notifications::bounded_body(parts);
+            let app_id: String = app
+                .AppUserModelId()?
+                .to_string_lossy()
+                .chars()
+                .take(256)
+                .collect();
+            // Local logos only, fetched on the worker; no requests or decoding on the paint thread.
+            if Instant::now() < logo_budget
+                && let Ok(info) = app.DisplayInfo()
+            {
+                remember_logo(&app_id, &info, stop);
+            }
             Ok(Notice {
                 id: item.Id()?,
                 created: item.CreationTime()?.UniversalTime,
-                app_id: app
-                    .AppUserModelId()?
-                    .to_string_lossy()
-                    .chars()
-                    .take(256)
-                    .collect(),
+                app_id,
                 app: app
                     .DisplayInfo()?
                     .DisplayName()?

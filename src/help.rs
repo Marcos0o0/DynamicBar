@@ -32,7 +32,7 @@ pub const TEXT: &str = concat!(
     "TIEMPO Y PENDIENTES\n",
     "El botón de tiempo de Música abre Pausar, Reanudar, ampliar y reiniciar.\n",
     "Pomodoro espera tu acción antes de pasar al descanso o siguiente enfoque.\n",
-    "El punto ámbar abre recordatorios; el punto azul inferior abre Notificaciones de Windows.\n\n",
+    "El punto ámbar abre recordatorios; la campana azul con contador abre Notificaciones de Windows.\n\n",
     "Recordar: duración personalizada hasta 24 h, contada al confirmar. Elegir fecha permite Hoy/Mañana/En 1 semana conservando la hora; Programar guarda.\n\n",
     "ATAJOS GLOBALES OPCIONALES\n",
     "Instalación: Iniciar Nunvi con Windows viene activado en la primera instalación; puedes desmarcarlo. Reinstalar conserva tu elección y las decisiones de Windows. Ajustes → Inicio con Windows permite cambiarla.\n",

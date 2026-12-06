@@ -155,12 +155,17 @@ impl History {
             (
                 n.app.clone(),
                 if self.private {
-                    "Nuevo aviso".into()
+                    "Nueva notificación".into()
                 } else {
                     n.title.clone()
                 },
             )
         })
+    }
+    pub fn preview_app_id(&self, now: Instant) -> Option<&str> {
+        let (at, notice) = self.preview.as_ref()?;
+        (now.saturating_duration_since(*at) < Duration::from_secs(5))
+            .then_some(notice.app_id.as_str())
     }
     pub fn preview_delay(&self, now: Instant) -> Option<u32> {
         let (at, _) = self.preview.as_ref()?;

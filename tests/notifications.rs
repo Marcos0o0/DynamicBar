@@ -12,6 +12,17 @@ fn notice(id: u32, app: &str) -> Notice {
     }
 }
 #[test]
+fn preview_identity_expires_with_private_preview() {
+    let now = Instant::now();
+    let mut h = History::default();
+    h.ingest(vec![], now, false);
+    h.ingest(vec![notice(1, "Chat")], now, false);
+    assert_eq!(h.preview_app_id(now), Some("Chat"));
+    assert_eq!(h.preview_app_id(now + Duration::from_secs(5)), None);
+    h.dismiss_preview();
+    assert_eq!(h.preview_app_id(now), None);
+}
+#[test]
 fn unchanged_snapshots_and_muted_notices_need_no_list_refresh() {
     let now = Instant::now();
     let mut history = History::default();
@@ -78,7 +89,7 @@ fn activation_ignores_old_and_clear_does_not_replay_the_baseline() {
     assert_eq!(h.unread(), 1);
     assert_eq!(
         h.preview(now).unwrap(),
-        ("Correo".into(), "Nuevo aviso".into())
+        ("Correo".into(), "Nueva notificación".into())
     );
     h.clear();
     h.ingest(vec![notice(2, "Correo")], now, false);

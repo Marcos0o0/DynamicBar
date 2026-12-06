@@ -579,6 +579,7 @@ struct CompactLine {
     started: std::time::Instant,
 }
 pub struct Renderer {
+    notice_logo: Option<(Arc<Cover>, ID2D1Bitmap)>,
     corner_rounding: u8,
     side_lyric: std::cell::RefCell<Option<SideLyric>>,
     compact_motion: bool,
@@ -663,6 +664,68 @@ impl Renderer {
     }
     pub fn reset_compact_scroll(&self) {
         self.compact_line.borrow_mut().take();
+    }
+    pub fn set_notice_logo(&mut self, cover: Option<Arc<Cover>>) {
+        if let Some(cover) = cover {
+            if self
+                .notice_logo
+                .as_ref()
+                .is_some_and(|(cached, _)| Arc::ptr_eq(cached, &cover))
+            {
+                return;
+            }
+            self.notice_logo = self.load_cover(&cover).ok().map(|image| (cover, image));
+        } else {
+            self.notice_logo = None;
+        }
+    }
+    fn notice_icon(&self, x: f32, y: f32, size: f32) {
+        if let Some((_, bitmap)) = &self.notice_logo {
+            unsafe {
+                self.canvas.DrawBitmap(
+                    bitmap,
+                    Some(&rect(x, y, x + size, y + size)),
+                    1.0,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+            }
+        } else {
+            self.bell(x + size / 2.0, y + size / 2.0, size * 0.7);
+        }
+    }
+    fn bell(&self, x: f32, y: f32, size: f32) {
+        self.brush(0xa2c8e5, 1.0);
+        unsafe {
+            self.canvas.DrawRoundedRectangle(
+                &rounded(
+                    rect(
+                        x - size * 0.30,
+                        y - size * 0.32,
+                        x + size * 0.30,
+                        y + size * 0.20,
+                    ),
+                    size * 0.22,
+                ),
+                &self.brush,
+                1.2,
+                None,
+            );
+            self.canvas.DrawLine(
+                windows_numerics::Vector2 {
+                    X: x - size * 0.4,
+                    Y: y + size * 0.25,
+                },
+                windows_numerics::Vector2 {
+                    X: x + size * 0.4,
+                    Y: y + size * 0.25,
+                },
+                &self.brush,
+                1.2,
+                None,
+            );
+        }
+        self.circle(x, y + size * 0.39, size * 0.075);
     }
     pub fn set_corner_rounding(&mut self, value: u8) {
         self.corner_rounding = value.min(3);
@@ -833,6 +896,7 @@ impl Renderer {
             )?;
             Ok(Self {
                 corner_rounding: 0,
+                notice_logo: None,
                 side_lyric: Default::default(),
                 compact_motion: false,
                 compact_line: Default::default(),
@@ -1242,8 +1306,22 @@ impl Renderer {
             }
         }
         if !frame.full && frame.notification_count > 0 {
-            self.brush(0xa2c8e5, 1.0);
-            self.circle(w - 25.0, 31.0, 2.5);
+            let y = if self.dock == Dock::Top {
+                29.0
+            } else {
+                h - 40.0
+            };
+            self.bell(w - 45.0, y, 11.0);
+            self.text(
+                &if frame.notification_count > 9 {
+                    "9+".into()
+                } else {
+                    frame.notification_count.to_string()
+                },
+                rect(w - 38.0, y - 8.0, w - 21.0, y + 8.0),
+                &self.centered_small,
+                0xa2c8e5,
+            );
         }
         unsafe { self.canvas.EndDraw(None, None)? };
         if !frame.full
@@ -1303,6 +1381,7 @@ impl Renderer {
             );
         };
         if let Some((app, title)) = frame.notification_preview {
+            self.notice_icon(center - 16.0, 18.0, 32.0);
             note(app, title, 0xa2c8e5);
             return;
         }
@@ -1455,16 +1534,17 @@ impl Renderer {
             return;
         }
         if let Some((app, title)) = frame.notification_preview {
+            self.notice_icon(27.0, 7.0, 26.0);
             self.text(
                 app,
-                rect(33.0, 2.0, width - 33.0, 20.0),
-                &self.centered_small,
+                rect(63.0, 2.0, width - 64.0, 20.0),
+                &self.small,
                 0xa2c8e5,
             );
             self.text(
                 title,
-                rect(33.0, 19.0, width - 33.0, 38.0),
-                &self.centered_label,
+                rect(63.0, 19.0, width - 64.0, 38.0),
+                &self.label,
                 INK,
             );
             return;
@@ -1579,7 +1659,12 @@ impl Renderer {
         }
         if let Some(track) = &frame.data.track {
             self.art(27.0, 7.0, 26.0, frame.demo);
-            let right = width - 64.0;
+            let right = width
+                - if frame.notification_count > 0 {
+                    100.0
+                } else {
+                    64.0
+                };
             if let Some(line) = frame.lyric_line {
                 self.compact_lyric(track.generation, line, rect(63.0, 4.0, right, 35.0));
             } else {
@@ -1594,7 +1679,16 @@ impl Renderer {
             if frame.concentration {
                 self.moon(width - 47.0, 20.0);
             } else {
-                self.play_state(width - 47.0, 20.0, track.playing);
+                self.play_state(
+                    width
+                        - if frame.notification_count > 0 {
+                            79.0
+                        } else {
+                            47.0
+                        },
+                    20.0,
+                    track.playing,
+                );
             }
             if height > 62.0 {
                 self.rule(14.0, 43.0, width - 14.0, 1.0, DIM);

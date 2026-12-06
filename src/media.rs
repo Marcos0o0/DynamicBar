@@ -766,7 +766,7 @@ impl Drop for ThumbnailRead {
     }
 }
 
-fn decode_cover(bytes: &[u8]) -> Result<Cover> {
+pub(crate) fn decode_cover(bytes: &[u8]) -> Result<Cover> {
     // WIC holds a pointer to bytes until its stream is released below.
     unsafe {
         let factory: IWICImagingFactory =

@@ -550,7 +550,9 @@ pub fn render(folder: &Path) -> Result<()> {
                         }),
                         transition: None,
                         notification_preview: match scene {
-                            "compact-notice-private" => Some(("Correo de ejemplo", "Nuevo aviso")),
+                            "compact-notice-private" => {
+                                Some(("Correo de ejemplo", "Nueva notificación"))
+                            }
                             "compact-notice-title" => {
                                 Some(("Correo de ejemplo", "Un aviso con contenido visible"))
                             }

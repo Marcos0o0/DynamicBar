@@ -201,6 +201,7 @@ fn check(trace_motion: bool) -> windows::core::Result<()> {
     mixer_ui::check()?;
     settings_dialog::check()?;
     clipboard_ui::check()?;
+    notification_provider::check_logo_cache();
     notification_ui::check()?;
     drag_drop::check_registration()?;
     window::check_transition(None, trace_motion)?;

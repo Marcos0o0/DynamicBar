@@ -14,8 +14,8 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{
-                EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_GETSEL, EM_LINESCROLL, EM_SETCUEBANNER,
-                EM_SETLIMITTEXT, EM_SETSEL, ShowScrollBar,
+                DRAWITEMSTRUCT, EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_GETSEL, EM_LINESCROLL,
+                EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL, ShowScrollBar,
             },
             Input::KeyboardAndMouse::EnableWindow,
             WindowsAndMessaging::*,
@@ -345,6 +345,11 @@ pub fn suppress(value: bool) {
         }
     });
 }
+pub fn preview_logo() -> Option<std::sync::Arc<crate::media::Cover>> {
+    STATE.with(|s| {
+        crate::notification_provider::logo(s.borrow().history.preview_app_id(Instant::now())?)
+    })
+}
 pub fn summary() -> (usize, Option<(String, String)>, Option<u32>) {
     STATE.with(|s| {
         let s = s.borrow();
@@ -380,6 +385,8 @@ pub fn stop() {
     STATE.with(|slot| {
         *slot.borrow_mut() = State::default();
     });
+    crate::notification_provider::clear_logos();
+    LOGO_SURFACES.with(|cache| cache.borrow_mut().clear());
 }
 fn refresh_open() {
     VIEW.with(|v| {
@@ -823,7 +830,116 @@ fn cancel_request(hwnd: HWND) {
         }
     });
 }
+thread_local! {static LOGO_SURFACES:RefCell<std::collections::VecDeque<(std::sync::Arc<crate::media::Cover>,crate::draw::Surface)>>=const{RefCell::new(std::collections::VecDeque::new())};}
+fn paint_notice_logo(
+    item: &DRAWITEMSTRUCT,
+    notice: &dynamicbar_native_preview::notifications::Notice,
+) {
+    use windows::Win32::Graphics::Gdi::*;
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(item.hwndItem) }.max(96);
+    let s = |v| crate::controls::scale(v, dpi);
+    let bounds = RECT {
+        left: item.rcItem.left + s(9),
+        top: item.rcItem.top + (item.rcItem.bottom - item.rcItem.top - s(20)) / 2,
+        right: item.rcItem.left + s(29),
+        bottom: item.rcItem.top + (item.rcItem.bottom - item.rcItem.top + s(20)) / 2,
+    };
+    if let Some(cover) = crate::notification_provider::logo(&notice.app_id) {
+        let painted = LOGO_SURFACES.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if !cache
+                .iter()
+                .any(|(saved, _)| std::sync::Arc::ptr_eq(saved, &cover))
+            {
+                let Ok(mut image) =
+                    crate::draw::Surface::new(cover.width as i32, cover.height as i32)
+                else {
+                    return false;
+                };
+                image.pixels_mut().copy_from_slice(&cover.pixels);
+                if cache.len() == 32 {
+                    cache.pop_front();
+                }
+                cache.push_back((cover.clone(), image));
+            }
+            let Some((_, image)) = cache
+                .iter()
+                .find(|(saved, _)| std::sync::Arc::ptr_eq(saved, &cover))
+            else {
+                return false;
+            };
+            unsafe {
+                GdiAlphaBlend(
+                    item.hDC,
+                    bounds.left,
+                    bounds.top,
+                    s(20),
+                    s(20),
+                    image.dc,
+                    0,
+                    0,
+                    image.width,
+                    image.height,
+                    BLENDFUNCTION {
+                        BlendOp: AC_SRC_OVER as u8,
+                        SourceConstantAlpha: 255,
+                        AlphaFormat: AC_SRC_ALPHA as u8,
+                        ..Default::default()
+                    },
+                )
+                .as_bool()
+            }
+        });
+        if painted {
+            return;
+        }
+    }
+    let letter = notice
+        .app
+        .chars()
+        .next()
+        .unwrap_or('N')
+        .to_uppercase()
+        .collect::<String>();
+    crate::draw::paint_control(
+        item.hDC,
+        bounds,
+        crate::draw::ControlStyle {
+            kind: crate::draw::ControlKind::Surface,
+            fill: Some(0x343d4a),
+            ink: 0xc9def2,
+            focused: false,
+            playing: false,
+        },
+    );
+    crate::draw::paint_text(item.hDC, bounds, &letter, s(12), 0xc9def2, true);
+}
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
+    if msg == WM_DRAWITEM && l.0 != 0 {
+        let item = unsafe { &*(l.0 as *const DRAWITEMSTRUCT) };
+        if item.CtlID == LIST as u32 {
+            let result = crate::dialog_theme::message(hwnd, msg, w, l).unwrap_or(1);
+            let context = unsafe { GetWindowLongPtrW(hwnd, USER) as *const Context };
+            if let Some(context) = unsafe { context.as_ref() } {
+                let key = context.ids.get(item.itemID as usize).cloned();
+                let notice = STATE.with(|s| {
+                    s.borrow()
+                        .history
+                        .entries
+                        .iter()
+                        .find(|e| {
+                            key.as_ref()
+                                == Some(&(e.notice.id, e.notice.app_id.clone(), e.notice.created))
+                        })
+                        .map(|e| e.notice.clone())
+                });
+                if let Some(notice) = notice {
+                    paint_notice_logo(item, &notice);
+                }
+            }
+            return result;
+        }
+    }
     if let Some(result) = crate::dialog_theme::message(hwnd, msg, w, l) {
         let ptr = unsafe { GetWindowLongPtrW(hwnd, USER) as *const Context };
         if !ptr.is_null() && unsafe { (*ptr).embedded } {
