@@ -9,7 +9,7 @@ use windows::{
             Input::KeyboardAndMouse::{
                 GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT,
             },
-            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            Shell::{DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
         },
     },
@@ -40,15 +40,30 @@ pub fn accessible_name(hwnd: HWND, id: i32, name: &str) -> Result<()> {
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
         UI::Accessibility::{CAccPropServices, IAccPropServices, PROPID_ACC_NAME},
     };
+    let control = unsafe { GetDlgItem(Some(hwnd), id)? };
+    let name: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
+    let mut existing = 0;
+    if unsafe { GetWindowSubclass(control, Some(accessible_label), 55, Some(&mut existing)) }
+        .as_bool()
+    {
+        let label = unsafe { &*(existing as *const AccessibleLabel) };
+        return unsafe {
+            label.service.SetHwndPropStr(
+                control,
+                OBJID_CLIENT.0 as u32,
+                CHILDID_SELF,
+                PROPID_ACC_NAME,
+                PCWSTR(name.as_ptr()),
+            )
+        };
+    }
     let apartment = crate::drag_drop::OleApartment::new()?;
     let service: IAccPropServices =
         unsafe { CoCreateInstance(&CAccPropServices, None, CLSCTX_INPROC_SERVER)? };
-    let control = unsafe { GetDlgItem(Some(hwnd), id)? };
     let label = Box::new(AccessibleLabel {
         service,
         _apartment: apartment,
     });
-    let name: Vec<_> = name.encode_utf16().chain(Some(0)).collect();
     unsafe {
         label.service.SetHwndPropStr(
             control,
@@ -251,7 +266,7 @@ unsafe extern "system" fn search_keys(
 fn rgb(v: u32) -> COLORREF {
     COLORREF(((v & 255) << 16) | (v & 0xff00) | ((v >> 16) & 255))
 }
-fn high_contrast() -> bool {
+pub(crate) fn high_contrast() -> bool {
     #[repr(C)]
     struct Contrast {
         size: u32,
@@ -732,8 +747,24 @@ unsafe fn paint_button_contents(hwnd: HWND, dc: HDC, mode: usize) {
         let saved = SaveDC(dc);
         let mut rect = RECT::default();
         let _ = GetClientRect(hwnd, &mut rect);
-        SetDCBrushColor(dc, rgb(BACK));
-        FillRect(dc, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
+        let mut parent = GetParent(hwnd).ok();
+        let mut embedded = false;
+        while let Some(owner) = parent {
+            if !GetPropW(owner, crate::controls::BACKDROP).is_invalid() {
+                embedded = true;
+                break;
+            }
+            if GetWindowLongPtrW(owner, GWL_STYLE) as u32 & WS_CHILD.0 == 0 {
+                break;
+            }
+            parent = GetParent(owner).ok();
+        }
+        if embedded {
+            crate::controls::paint_backdrop(hwnd, dc, &rect);
+        } else {
+            SetDCBrushColor(dc, rgb(BACK));
+            FillRect(dc, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
+        }
         let enabled = windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(hwnd).as_bool();
         let state = SendMessageW(hwnd, BM_GETSTATE, None, None).0 as u32;
         let hover = !GetPropW(hwnd, w!("DynamicBar.Hover")).is_invalid();

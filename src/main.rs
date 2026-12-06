@@ -31,6 +31,10 @@ mod lyrics_provider;
 #[cfg(windows)]
 mod media;
 #[cfg(windows)]
+mod mixer_audio;
+#[cfg(windows)]
+mod mixer_ui;
+#[cfg(windows)]
 mod notification_provider;
 #[cfg(windows)]
 mod notification_ui;
@@ -56,6 +60,8 @@ mod time_panel;
 mod transfer_ui;
 #[cfg(windows)]
 mod transition;
+#[cfg(windows)]
+mod update_probe;
 #[cfg(windows)]
 mod updates;
 #[cfg(windows)]
@@ -175,9 +181,9 @@ fn check(trace_motion: bool) -> windows::core::Result<()> {
     assert!(motion.update(0.28, 16.0));
     assert!(!motion.update(0.28, 600.0));
     let peek = motion.size(false);
-    assert!(peek.0 > 126.0 && peek.0 < 584.0 && peek.1 > 40.0 && peek.1 < 352.0);
+    assert!(peek.0 > 176.0 && peek.0 < 584.0 && peek.1 > 40.0 && peek.1 < 352.0);
     assert!(!motion.update(0.0, 400.0));
-    assert_eq!(motion.size(false), (126.0, 40.0));
+    assert_eq!(motion.size(false), (176.0, 40.0));
     assert_eq!(playback_bounds(10, 50, 90), Some((40, 40)));
     let mut demo = media::Snapshot::demo();
     demo.demo_action(media::Action::Toggle);
@@ -192,6 +198,7 @@ fn check(trace_motion: bool) -> windows::core::Result<()> {
     reminder_dialog::check_template()?;
     detail_dialog::check_template()?;
     duration_dialog::check()?;
+    mixer_ui::check()?;
     settings_dialog::check()?;
     clipboard_ui::check()?;
     notification_ui::check()?;

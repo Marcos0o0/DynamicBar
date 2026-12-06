@@ -17,12 +17,13 @@ fn a_line_change_animates_once_and_idle_refreshes_do_not_restart_it() {
     assert!(!motion.active(now));
     motion.retarget(key(1, 1), true, now);
     assert_eq!(motion.progress(now), 0.0);
-    let halfway = now + Duration::from_millis(90);
+    let halfway = now + Duration::from_millis(110);
     assert!(motion.active(halfway));
     assert!((motion.progress(halfway) - 0.5).abs() < 0.001);
     motion.retarget(key(1, 1), true, halfway);
-    assert_eq!(motion.progress(now + Duration::from_millis(180)), 1.0);
-    assert!(!motion.active(now + Duration::from_millis(180)));
+    assert!(motion.active(now + Duration::from_millis(200)));
+    assert_eq!(motion.progress(now + Duration::from_millis(220)), 1.0);
+    assert!(!motion.active(now + Duration::from_millis(220)));
 }
 
 #[test]

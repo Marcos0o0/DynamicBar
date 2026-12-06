@@ -80,11 +80,11 @@ pub enum CompactSize {
 impl CompactSize {
     pub fn width(self, content: bool) -> i32 {
         match (self, content) {
-            (Self::Small, false) => 112,
+            (Self::Small, false) => 156,
             (Self::Small, true) => 232,
-            (Self::Medium, false) => 126,
+            (Self::Medium, false) => 176,
             (Self::Medium, true) => 280,
-            (Self::Large, false) => 150,
+            (Self::Large, false) => 196,
             (Self::Large, true) => 344,
         }
     }

@@ -18,6 +18,9 @@ pub struct Positions {
     last: Option<String>,
 }
 impl Positions {
+    pub fn values(&self) -> impl Iterator<Item = u16> + '_ {
+        self.entries.values().copied()
+    }
     pub fn last(&self) -> Option<&str> {
         self.last.as_deref()
     }
@@ -130,6 +133,28 @@ pub fn inset_work_area(work: Bounds, panel_width: i32, margin: i32) -> Bounds {
         width: work.width - margin * 2,
         ..work
     }
+}
+
+/// Keep the three compatible position files together if a later write fails.
+pub fn save_layout(
+    root: &Path,
+    next: [&Positions; 3],
+    previous: [&Positions; 3],
+) -> io::Result<()> {
+    let paths = [
+        root.to_path_buf(),
+        root.join("vertical-position"),
+        root.join("dock-position"),
+    ];
+    for (index, path) in paths.iter().enumerate() {
+        if let Err(error) = next[index].save(path) {
+            for restore in (0..index).rev() {
+                previous[restore].save(&paths[restore])?;
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 pub fn place(work: Bounds, width: i32, height: i32, inset: i32, fraction: u16) -> Bounds {
     let mut bounds = crate::state::placement(work, width, height, inset);

@@ -9,7 +9,17 @@ use std::{
 
 const CORE: &str = include_str!("../updates/core.ps1");
 const UI: &str = include_str!("../updates/ui.ps1");
+const STARTUP: &str = include_str!("../pc-tools/core.ps1");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+static AVAILABLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+pub fn available_version() -> Option<String> {
+    AVAILABLE.lock().ok().and_then(|v| v.clone())
+}
+pub fn set_available(version: Option<&str>) {
+    if let Ok(mut value) = AVAILABLE.lock() {
+        *value = version.map(str::to_owned);
+    }
+}
 
 pub fn exit_message() -> u32 {
     static MESSAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -72,6 +82,7 @@ fn launch_mode(mode: &str) -> io::Result<()> {
     fs::create_dir(&helper)?;
     let result = (|| {
         write_script(&helper.join("core.ps1"), CORE)?;
+        write_script(&helper.join("startup.ps1"), STARTUP)?;
         write_script(&helper.join("ui.ps1"), UI)?;
         let powershell = std::env::var_os("SystemRoot")
             .map(PathBuf::from)
@@ -101,6 +112,7 @@ fn launch_mode(mode: &str) -> io::Result<()> {
     if result.is_err() {
         let _ = fs::remove_file(helper.join("ui.ps1"));
         let _ = fs::remove_file(helper.join("core.ps1"));
+        let _ = fs::remove_file(helper.join("startup.ps1"));
         let _ = fs::remove_dir(helper);
     }
     result

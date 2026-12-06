@@ -14,8 +14,8 @@ use windows::{
 };
 
 use crate::media::{Cover, Snapshot, Track};
+use dynamicbar_native_preview::dock::Dock;
 use dynamicbar_native_preview::playback::format_media_time;
-use dynamicbar_native_preview::visual::bar_outline;
 
 pub const FIELD: u32 = 0x202127;
 pub const INPUT_FILL: u32 = 0x17191f;
@@ -195,6 +195,8 @@ pub enum ControlKind {
     Search,
     Menu,
     Chevron,
+    ChevronLeft,
+    ChevronRight,
     File,
     Link,
     Text,
@@ -222,10 +224,11 @@ struct TextKey {
     ink: u32,
     centered: bool,
     wrapped: bool,
+    bold: bool,
 }
 struct TextPainter {
     renderer: Renderer,
-    formats: VecDeque<(i32, bool, bool, IDWriteTextFormat)>,
+    formats: VecDeque<(i32, bool, bool, bool, IDWriteTextFormat)>,
     cache: VecDeque<(TextKey, Surface)>,
 }
 thread_local! {
@@ -295,11 +298,44 @@ fn present_control(surface: &Surface, dc: HDC, area: RECT, paint: impl FnOnce(HD
 
 /// Keep native control names and behavior; only their visible text uses DirectWrite.
 pub fn paint_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32, centered: bool) -> bool {
-    paint_text_layout(dc, area, text, size, ink, centered, false)
+    paint_text_layout(dc, area, text, size, ink, (centered, false, false))
 }
 
 pub fn paint_lyric_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32) -> bool {
-    paint_text_layout(dc, area, text, size, ink, false, true)
+    paint_text_layout(dc, area, text, size, ink, (false, true, false))
+}
+
+pub fn paint_active_lyric_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32) -> bool {
+    let fitting = (|| -> Result<i32> {
+        unsafe {
+            let writer: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let letters: Vec<_> = text.encode_utf16().collect();
+            let minimum = (size * 4 / 5).max(1);
+            for candidate in (minimum..=size).rev() {
+                let font = format(&writer, candidate as f32, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+                font.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                font.SetLineSpacing(
+                    DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                    (candidate as f32 * 1.2).floor(),
+                    candidate as f32 * 0.95,
+                )?;
+                let layout = writer.CreateTextLayout(
+                    &letters,
+                    &font,
+                    (area.right - area.left).max(1) as f32,
+                    2000.0,
+                )?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut metrics)?;
+                if metrics.height <= (area.bottom - area.top) as f32 && metrics.lineCount <= 3 {
+                    return Ok(candidate);
+                }
+            }
+            Ok(minimum)
+        }
+    })()
+    .unwrap_or(size);
+    paint_text_layout(dc, area, text, fitting, ink, (false, true, true))
 }
 
 fn paint_text_layout(
@@ -308,9 +344,9 @@ fn paint_text_layout(
     text: &str,
     size: i32,
     ink: u32,
-    centered: bool,
-    wrapped: bool,
+    style: (bool, bool, bool),
 ) -> bool {
+    let (centered, wrapped, bold) = style;
     let (width, height) = (area.right - area.left, area.bottom - area.top);
     if text.is_empty() || width <= 0 || height <= 0 {
         return true;
@@ -335,21 +371,25 @@ fn paint_text_layout(
                 && key.ink == ink
                 && key.centered == centered
                 && key.wrapped == wrapped
+                && key.bold == bold
                 && key.text == text
         }) {
             index
         } else {
-            let format_index = if let Some(index) = painter
-                .formats
-                .iter()
-                .position(|(s, c, w, _)| *s == size && *c == centered && *w == wrapped)
-            {
+            let format_index = if let Some(index) =
+                painter.formats.iter().position(|(s, c, w, b, _)| {
+                    *s == size && *c == centered && *w == wrapped && *b == bold
+                }) {
                 index
             } else {
                 let Ok(format) = format(
                     &painter.renderer.writer,
                     size as f32,
-                    DWRITE_FONT_WEIGHT_NORMAL,
+                    if bold {
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD
+                    } else {
+                        DWRITE_FONT_WEIGHT_NORMAL
+                    },
                 ) else {
                     return false;
                 };
@@ -377,7 +417,9 @@ fn paint_text_layout(
                 if painter.formats.len() == 16 {
                     painter.formats.pop_front();
                 }
-                painter.formats.push_back((size, centered, wrapped, format));
+                painter
+                    .formats
+                    .push_back((size, centered, wrapped, bold, format));
                 painter.formats.len() - 1
             };
             let Ok(surface) = Surface::new(width, height) else {
@@ -405,7 +447,7 @@ fn paint_text_layout(
                 renderer.text(
                     text,
                     rect(0.0, 0.0, width as f32, height as f32),
-                    &painter.formats[format_index].3,
+                    &painter.formats[format_index].4,
                     ink,
                 );
                 if renderer.canvas.EndDraw(None, None).is_err() {
@@ -424,6 +466,7 @@ fn paint_text_layout(
                     ink,
                     centered,
                     wrapped,
+                    bold,
                 },
                 surface,
             ));
@@ -519,6 +562,10 @@ pub fn paint_control_alpha(dc: HDC, area: RECT, style: ControlStyle, opacity: u8
 }
 
 pub struct Renderer {
+    mixer: bool,
+    dock: Dock,
+    update_available: Option<String>,
+    update_notice: bool,
     writer: IDWriteFactory,
     factory: ID2D1Factory,
     canvas: ID2D1DCRenderTarget,
@@ -581,6 +628,18 @@ pub struct Frame<'a> {
 }
 
 impl Renderer {
+    pub fn set_mixer(&mut self, show: bool) {
+        self.mixer = show;
+    }
+    pub fn set_update(&mut self, version: Option<&str>, notice: bool) {
+        if self.update_available.as_deref() != version {
+            self.update_available = version.map(str::to_owned);
+        }
+        self.update_notice = notice;
+    }
+    pub fn set_dock(&mut self, dock: Dock) {
+        self.dock = dock;
+    }
     pub fn set_glow_phase(&mut self, phase: f32) {
         self.glow_phase = phase;
     }
@@ -662,6 +721,10 @@ impl Renderer {
                 &face_stops,
             )?;
             Ok(Self {
+                mixer: false,
+                dock: Dock::Top,
+                update_available: None,
+                update_notice: false,
                 writer,
                 factory: api,
                 canvas,
@@ -731,6 +794,8 @@ impl Renderer {
                 ControlKind::Search
                     | ControlKind::Menu
                     | ControlKind::Chevron
+                    | ControlKind::ChevronLeft
+                    | ControlKind::ChevronRight
                     | ControlKind::File
                     | ControlKind::Link
                     | ControlKind::Text
@@ -841,6 +906,14 @@ impl Renderer {
                     ControlKind::Chevron => {
                         line(-5.0, 2.0, 0.0, -3.0);
                         line(0.0, -3.0, 5.0, 2.0);
+                    }
+                    ControlKind::ChevronLeft => {
+                        line(2.0, -5.0, -3.0, 0.0);
+                        line(-3.0, 0.0, 2.0, 5.0);
+                    }
+                    ControlKind::ChevronRight => {
+                        line(-2.0, -5.0, 3.0, 0.0);
+                        line(3.0, 0.0, -2.0, 5.0);
                     }
                     _ => {}
                 }
@@ -983,18 +1056,14 @@ impl Renderer {
             };
         }
         let tint = self.accent_choice.resolve(self.automatic_tint);
-        if self.tint != tint || art_changed {
+        if self.tint != tint || art_changed || self.rim.is_none() {
             self.tint = tint;
             self.mood = if tint == BACK {
                 None
             } else {
                 self.mood_brush(tint).ok()
             };
-            self.rim = if tint == BACK {
-                None
-            } else {
-                self.rim_brush(self.accent()).ok()
-            };
+            self.rim = self.rim_brush(self.accent()).ok();
         }
         let w = frame.width as f32 * 96.0 / frame.dpi as f32;
         let h = frame.height as f32 * 96.0 / frame.dpi as f32;
@@ -1047,6 +1116,16 @@ impl Renderer {
         if frame.full && frame.concentration {
             self.moon(w - 240.0, 28.0);
         }
+        if self.update_available.is_some() {
+            self.brush(0xb6d8c4, 1.0);
+            if frame.full {
+                self.circle(w - 102.0, 17.0, 3.0);
+            } else if self.dock != Dock::Top {
+                self.circle(w - 16.0, 18.0, 3.0);
+            } else {
+                self.circle(w - 25.0, 10.0, 3.0);
+            }
+        }
         if !frame.full && frame.notification_count > 0 {
             self.brush(0xa2c8e5, 1.0);
             self.circle(w - 25.0, 31.0, 2.5);
@@ -1089,7 +1168,151 @@ impl Renderer {
         Ok(self.surface.as_ref().unwrap())
     }
 
+    fn compact_side(&self, frame: &Frame<'_>, width: f32, height: f32) {
+        let center = width / 2.0;
+        let left = 12.0;
+        let right = width - 12.0;
+        let note = |heading: &str, value: &str, ink: u32| {
+            let top = (height / 2.0 - 25.0).max(16.0);
+            self.text(
+                heading,
+                rect(left, top, right, top + 20.0),
+                &self.centered_small,
+                ink,
+            );
+            self.text(
+                value,
+                rect(left, top + 23.0, right, top + 46.0),
+                &self.centered_label,
+                INK,
+            );
+        };
+        if let Some((app, title)) = frame.notification_preview {
+            note(app, title, 0xa2c8e5);
+            return;
+        }
+        if let Some(alert) = frame.reminder_alert {
+            note("Recordatorio", alert, 0xf5bc70);
+            return;
+        }
+        if self.update_notice
+            && let Some(version) = &self.update_available
+        {
+            note("Actualizar", version, 0xb6d8c4);
+            return;
+        }
+        if frame.volume_hud {
+            let value = frame
+                .data
+                .volume
+                .map_or_else(|| "—".to_owned(), |v| format!("{v} %"));
+            note(
+                if frame.data.muted == Some(true) {
+                    "Silencio"
+                } else {
+                    "Volumen"
+                },
+                &value,
+                MUTED,
+            );
+            self.rule(18.0, height - 30.0, width - 18.0, 3.0, DIM);
+            if let Some(value) = frame.data.volume {
+                self.rule(
+                    18.0,
+                    height - 30.0,
+                    18.0 + (width - 36.0).max(0.0) * f32::from(value) / 100.0,
+                    3.0,
+                    ACCENT,
+                );
+            }
+            return;
+        }
+        if let Some(copy) = frame.copy_feedback {
+            let (kind, state) = copy.label().split_once(' ').unwrap_or((copy.label(), ""));
+            note(kind, state, 0xb6d8c4);
+            return;
+        }
+        if let Some(label) = frame.countdown_label
+            && !frame.concentration
+            && (frame.countdown_notice || frame.data.track.is_none())
+        {
+            let (kind, value) = label.split_once(" · ").unwrap_or(("Tiempo", label));
+            note(kind, value, 0xf5bc70);
+            return;
+        }
+        if let Some(track) = &frame.data.track {
+            self.art(center - 24.0, 25.0, 48.0, frame.demo);
+            self.text(
+                frame.lyric_line.unwrap_or(&track.title),
+                rect(left, 88.0, right, 112.0),
+                &self.centered_label,
+                INK,
+            );
+            if frame.lyric_line.is_none() {
+                self.text(
+                    &track.artist,
+                    rect(left, 113.0, right, 135.0),
+                    &self.centered_small,
+                    MUTED,
+                );
+            }
+            if frame.concentration {
+                self.moon(center, height - 63.0);
+            } else {
+                self.play_state(center, height - 63.0, track.playing);
+            }
+            if let Some(label) = frame.countdown_label {
+                self.text(
+                    label,
+                    rect(left, height - 51.0, right, height - 29.0),
+                    &self.centered_small,
+                    0xf5bc70,
+                );
+            } else {
+                self.text(
+                    if track.playing { "Sonando" } else { "En pausa" },
+                    rect(left, height - 51.0, right, height - 29.0),
+                    &self.centered_small,
+                    MUTED,
+                );
+            }
+            self.progress(track, 18.0, height - 22.0, width - 18.0);
+        } else {
+            if frame.concentration {
+                self.moon(center, 32.0);
+            } else {
+                self.brush(MUTED, 1.0);
+                self.circle(center, 30.0, 3.0);
+            }
+            self.text(
+                frame.clock,
+                rect(6.0, height / 2.0 - 14.0, width - 6.0, height / 2.0 + 14.0),
+                &self.centered_label,
+                INK,
+            );
+        }
+    }
+
     fn compact(&self, frame: &Frame<'_>, width: f32, height: f32) {
+        if self.dock != Dock::Top {
+            self.compact_side(frame, width, height);
+            return;
+        }
+        if self.update_notice && self.update_available.is_some() {
+            self.text(
+                "Actualización disponible",
+                rect(32.0, 2.0, width - 32.0, 20.0),
+                &self.centered_label,
+                INK,
+            );
+            self.text(
+                "Clic para revisar",
+                rect(32.0, 20.0, width - 32.0, 38.0),
+                &self.centered_small,
+                0xb6d8c4,
+            );
+            return;
+        }
         if let Some((app, title)) = frame.notification_preview {
             self.text(
                 app,
@@ -1249,32 +1472,21 @@ impl Renderer {
                 self.progress(track, width - 116.0, 56.0, width - 40.0);
             }
         } else {
-            let small = width < 126.0;
-            let clock_left = if small { 15.0 } else { (width - 90.0) / 2.0 };
+            // Center the entire icon + 12 DIP gap + fixed clock field within the shoulders.
+            let clock_left = (width - 96.0) / 2.0;
             if frame.concentration {
-                self.moon(clock_left + 12.0, 20.0);
+                self.moon(clock_left + 10.0, 20.0);
             } else {
                 self.brush(DIM, 1.0);
-                self.circle(clock_left + 12.0, 20.0, if small { 7.0 } else { 11.0 });
+                self.circle(clock_left + 10.0, 20.0, 10.0);
                 self.brush(ACCENT, 1.0);
-                self.rule(
-                    clock_left + 11.5,
-                    if small { 16.5 } else { 14.5 },
-                    clock_left + 13.0,
-                    if small { 4.0 } else { 6.0 },
-                    ACCENT,
-                );
-                self.rule(clock_left + 12.0, 19.3, clock_left + 16.5, 1.5, ACCENT);
+                self.rule(clock_left + 9.5, 14.5, clock_left + 11.0, 6.0, ACCENT);
+                self.rule(clock_left + 10.0, 19.3, clock_left + 14.5, 1.5, ACCENT);
             }
             self.text(
                 frame.clock,
-                rect(
-                    clock_left + if small { 27.0 } else { 32.0 },
-                    1.0,
-                    width - if small { 22.0 } else { 5.0 },
-                    38.0,
-                ),
-                if small { &self.label } else { &self.heading },
+                rect(clock_left + 32.0, 1.0, clock_left + 96.0, 38.0),
+                &self.heading,
                 INK,
             );
             if height > 65.0 {
@@ -1301,7 +1513,10 @@ impl Renderer {
     fn expanded(&self, frame: &Frame<'_>, width: f32) {
         let split = width / 2.0;
         let right = split + 14.0;
-        self.panel(rect(34.0, 12.0, 426.0, 44.0), 16.0);
+        self.panel(rect(34.0, 12.0, 436.0, 44.0), 16.0);
+        if self.mixer {
+            return;
+        }
         use crate::panel::View;
         match frame.view {
             View::Time => {
@@ -1401,8 +1616,8 @@ impl Renderer {
                     );
                 }
                 self.text(
-                    "Medición de Windows · no incluye GPU",
-                    rect(40.0, 304.0, width - 40.0, 328.0),
+                    "CPU y RAM · Windows",
+                    rect(40.0, 304.0, width - 250.0, 328.0),
                     &self.small,
                     MUTED,
                 );
@@ -1632,7 +1847,9 @@ impl Renderer {
     }
 
     fn outline(&self, width: f32, height: f32) -> Result<ID2D1PathGeometry> {
-        let points: Vec<_> = bar_outline(width, height)
+        let points: Vec<_> = self
+            .dock
+            .outline(width, height)
             .into_iter()
             .map(|(x, y)| windows_numerics::Vector2 { X: x, Y: y })
             .collect();
@@ -1718,17 +1935,40 @@ impl Renderer {
     }
 
     fn lower_light(&self, outline: &ID2D1PathGeometry, width: f32, height: f32, media: bool) {
-        if !media {
-            return;
-        }
         if let Some(rim) = &self.rim {
             unsafe {
+                rim.SetOpacity(if media { 1.0 } else { 0.65 });
                 rim.SetCenter(windows_numerics::Vector2 {
-                    X: width * (0.5 + 0.14 * (self.glow_phase * std::f32::consts::TAU / 8.0).sin()),
-                    Y: height + 1.0,
+                    X: match self.dock {
+                        Dock::Top => {
+                            width
+                                * (0.5
+                                    + 0.14 * (self.glow_phase * std::f32::consts::TAU / 8.0).sin())
+                        }
+                        Dock::Left => width + 1.0,
+                        Dock::Right => -1.0,
+                    },
+                    Y: if self.dock == Dock::Top {
+                        height + 1.0
+                    } else {
+                        height
+                            * (0.5 + 0.14 * (self.glow_phase * std::f32::consts::TAU / 8.0).sin())
+                    },
                 });
-                rim.SetRadiusX(width * 0.65);
-                rim.SetRadiusY(if height > 177.0 { 36.0 } else { 14.0 });
+                rim.SetRadiusX(if self.dock == Dock::Top {
+                    width * 0.65
+                } else if width > 177.0 {
+                    36.0
+                } else {
+                    14.0
+                });
+                rim.SetRadiusY(if self.dock != Dock::Top {
+                    height * 0.65
+                } else if height > 177.0 {
+                    36.0
+                } else {
+                    14.0
+                });
                 self.canvas.FillGeometry(outline, rim, None);
             }
         }
@@ -1977,6 +2217,22 @@ pub fn check_control_art() -> Result<()> {
 
 pub fn check() -> Result<()> {
     let mut renderer = Renderer::new()?;
+    for clock in ["02:35", "00:00", "11:11", "23:59"] {
+        let text: Vec<_> = clock.encode_utf16().collect();
+        let layout = unsafe {
+            renderer
+                .writer
+                .CreateTextLayout(&text, &renderer.heading, 500.0, 40.0)?
+        };
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe {
+            layout.GetMetrics(&mut metrics)?;
+        }
+        assert!(
+            metrics.width <= 64.0,
+            "Clock must fit without clipping: {clock}"
+        );
+    }
     let surface = renderer.paint(Frame {
         view: crate::panel::View::Music,
         time: Default::default(),
@@ -1989,7 +2245,7 @@ pub fn check() -> Result<()> {
         concentration: false,
         countdown_label: None,
         countdown_notice: false,
-        width: 126,
+        width: dynamicbar_native_preview::preferences::CompactSize::Medium.width(false),
         height: 40,
         dpi: 96,
         full: false,

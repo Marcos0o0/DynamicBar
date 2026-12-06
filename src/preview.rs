@@ -80,6 +80,8 @@ fn cover() -> Arc<Cover> {
 
 pub fn render(folder: &Path) -> Result<()> {
     std::fs::create_dir_all(folder)?;
+    crate::mixer_ui::render(&folder.join("mixer.bmp"), false)?;
+    crate::mixer_ui::render(&folder.join("mixer-empty.bmp"), true)?;
     crate::window::check_transition(Some(folder), false)?;
     crate::popup_menu::render(&folder.join("controls-menu.bmp"))?;
     crate::settings_dialog::render(&folder.join("settings.bmp"))?;
@@ -575,7 +577,11 @@ pub fn render(folder: &Path) -> Result<()> {
                         dpi: 96,
                         full: !compact,
                         data: &data,
-                        clock: "19:24",
+                        clock: if scene.ends_with("idle") {
+                            "02:35"
+                        } else {
+                            "19:24"
+                        },
                         demo: true,
                         shelf: is_shelf,
                         shelf_count: shelf.visible_count(),

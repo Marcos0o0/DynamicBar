@@ -240,6 +240,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     "Guardar aplica estas opciones. La posición se aplica al elegirla."
                 },
             );
+            if !context.demo
+                && let Some(version) = crate::updates::available_version()
+            {
+                if !context.warning {
+                    status(
+                        hwnd,
+                        &format!(
+                            "Nunvi {version} está disponible. Pulsa Revisar actualización para descargar e instalar."
+                        ),
+                    );
+                }
+                let _ = SetDlgItemTextW(hwnd, UPDATES, windows::core::w!("Revisar actualización…"));
+            }
             return 1;
         }
         let context = GetWindowLongPtrW(hwnd, USER) as *mut Context;

@@ -76,6 +76,63 @@ fn shaped_progress(progress: f32) -> f32 {
     p * p * (3.0 - 2.0 * p)
 }
 
+#[derive(Default)]
+pub struct CompactResize {
+    current: Option<(f32, f32)>,
+    target: (f32, f32),
+    velocity: (f32, f32),
+}
+impl CompactResize {
+    pub fn current(&self) -> (f32, f32) {
+        self.current.unwrap_or(self.target)
+    }
+    pub fn active(&self) -> bool {
+        self.current.is_some_and(|value| value != self.target)
+    }
+    pub fn retarget(&mut self, target: (f32, f32), animate: bool) {
+        if !target.0.is_finite() || !target.1.is_finite() || target.0 <= 0.0 || target.1 <= 0.0 {
+            return;
+        }
+        self.target = target;
+        if self.current.is_none() || !animate {
+            self.current = Some(target);
+            self.velocity = (0.0, 0.0);
+        }
+    }
+    pub fn advance(&mut self, elapsed_ms: f32) -> bool {
+        if !self.active() {
+            return false;
+        }
+        if !elapsed_ms.is_finite() || elapsed_ms <= 0.0 {
+            return true;
+        }
+        let mut value = self.current();
+        let omega = std::f64::consts::TAU / 0.24;
+        let elapsed = f64::from(elapsed_ms) / 1000.0;
+        let step = |value: f32, target: f32, velocity: f32| {
+            let displacement = f64::from(value - target);
+            let coefficient = f64::from(velocity) + omega * displacement;
+            let decay = (-omega * elapsed).exp();
+            (
+                (f64::from(target) + (displacement + coefficient * elapsed) * decay) as f32,
+                ((f64::from(velocity) - omega * coefficient * elapsed) * decay) as f32,
+            )
+        };
+        (value.0, self.velocity.0) = step(value.0, self.target.0, self.velocity.0);
+        (value.1, self.velocity.1) = step(value.1, self.target.1, self.velocity.1);
+        if (value.0 - self.target.0).abs() < 0.15
+            && (value.1 - self.target.1).abs() < 0.15
+            && self.velocity.0.abs() < 2.0
+            && self.velocity.1.abs() < 2.0
+        {
+            value = self.target;
+            self.velocity = (0.0, 0.0);
+        }
+        self.current = Some(value);
+        self.active()
+    }
+}
+
 pub fn playback_bounds(start: i64, end: i64, position: i64) -> Option<(u64, u64)> {
     (end > start).then(|| {
         (

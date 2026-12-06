@@ -338,25 +338,25 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
             },
         );
         text(hwnd, MORE, "Más ▾");
-        let body = (height - s(82)).max(1);
+        let body = (height - s(92)).max(1);
         for (id, x, y, w, h) in [
-            (SEARCH, 0, 0, width - s(92), s(30)),
-            (MORE, width - s(84), 0, s(84), s(30)),
-            (FILTER, width - s(84), 0, s(84), s(30)),
-            (LIST, 0, s(42), left, body),
+            (SEARCH, 0, s(10), width - s(92), s(30)),
+            (MORE, width - s(84), s(10), s(84), s(30)),
+            (FILTER, width - s(84), s(10), s(84), s(30)),
+            (LIST, 0, s(52), left, body),
             (
                 CONTENT,
                 if empty { s(8) } else { right },
-                if empty { s(100) } else { s(42) },
+                if empty { s(110) } else { s(52) },
                 if empty { width - s(16) } else { width - right },
                 if empty { s(94) } else { body },
             ),
-            (960, s(8), s(64), width - s(16), s(28)),
-            (PREVIEW, right, s(42), width - right, (body - s(22)).max(1)),
+            (960, s(8), s(74), width - s(16), s(28)),
+            (PREVIEW, right, s(52), width - right, (body - s(22)).max(1)),
             (
                 DIMENSIONS,
                 right,
-                s(42) + body - s(20),
+                s(52) + body - s(20),
                 width - right,
                 s(20),
             ),
@@ -369,7 +369,7 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
                 if empty { width } else { width - s(112) },
                 s(24),
             ),
-            (CLEANUP, width - s(84), 0, s(84), s(30)),
+            (CLEANUP, width - s(84), s(10), s(84), s(30)),
         ] {
             SetWindowPos(
                 GetDlgItem(Some(hwnd), id)?,

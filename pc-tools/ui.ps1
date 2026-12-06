@@ -8,24 +8,23 @@ $script:operation=$null
 $script:monitors=@()
 $timer=$null
 $core=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'core.ps1'))
-$startupKey='Software\Microsoft\Windows\CurrentVersion\Run'
-$startupName='DynamicBarNative'
 $target=Join-Path $env:LOCALAPPDATA 'Programs\DynamicBarNative\DynamicBar.exe'
 $startupCommand=New-StartupCommand $target
 $script:mutex=$null
 $script:ownsMutex=$false
 
 function Read-Startup {
-    $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($startupKey,$false)
-    if (!$key) {return $null}
-    try {return $key.GetValue($startupName,$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)} finally {$key.Dispose()}
+    $entry=Read-StartupRegistryValue
+    if ($null -ne $entry) {return $entry.Value}
 }
 function Update-StartupView {
-    $value=Read-Startup
+    $registration=Read-StartupRegistryValue
+    $choice=Get-StartupChoice $startupCommand $true $registration (Read-StartupRegistryValue 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run')
+    $value=if ($null -ne $registration) {$registration.Value} else {$null}
     $script:startupValue=$value
-    $state.Text=if ($value -ceq $startupCommand) {'Activado para tu usuario. Windows puede retrasar el inicio.'} elseif ($null -eq $value) {'Desactivado. No se iniciara automaticamente.'} else {'Existe otra configuracion de inicio con este nombre. No se modificara.'}
+    $state.Text=if ($choice.Reason) {$choice.Reason} elseif ($choice.Enabled) {'Activado para tu usuario. Windows puede retrasar el inicio.'} else {'Desactivado. No se iniciara automaticamente.'}
     $apply.Text=if ($value -ceq $startupCommand) {'Desactivar inicio'} else {'Activar inicio'}
-    $apply.Enabled=(Test-Path -LiteralPath $target -PathType Leaf) -and ($null -eq $value -or $value -ceq $startupCommand)
+    $apply.Enabled=(Test-Path -LiteralPath $target -PathType Leaf) -and $choice.CanChange
     if (!(Test-Path -LiteralPath $target -PathType Leaf)) {$state.Text='Instala primero Nunvi desde Ajustes. El inicio automatico usa la instalacion fija.'}
 }
 function Start-Brightness($id='', [int]$level=-1) {
@@ -92,15 +91,13 @@ try {
         }
         try {
             if (!(Test-Path -LiteralPath $target -PathType Leaf)) {throw 'Instala primero DynamicBar.'}
+            $choice=Get-StartupChoice $startupCommand $true (Read-StartupRegistryValue) (Read-StartupRegistryValue 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run')
+            if (!$choice.CanChange) {throw $choice.Reason}
             $enable=$script:startupValue -cne $startupCommand
             Set-StartupEnabled $enable $startupCommand {Read-Startup} {
                 param($value)
-                $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($startupKey,$true)
-                try {$key.SetValue($startupName,$value,[Microsoft.Win32.RegistryValueKind]::String)} finally {$key.Dispose()}
-            } {
-                $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($startupKey,$true)
-                if ($key) {try {$key.DeleteValue($startupName,$false)} finally {$key.Dispose()}}
-            }
+                Write-StartupRegistration ([pscustomobject]@{Value=$value;Kind=[Microsoft.Win32.RegistryValueKind]::String})
+            } {Remove-StartupRegistration}
             Update-StartupView
         } catch {$state.Text=$_.Exception.Message}
     })

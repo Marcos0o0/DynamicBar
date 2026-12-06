@@ -6,6 +6,28 @@ use dynamicbar_native_preview::state::{
 };
 
 #[test]
+fn compact_content_changes_start_from_the_visible_size_and_can_reverse() {
+    use dynamicbar_native_preview::state::CompactResize;
+    let mut motion = CompactResize::default();
+    motion.retarget((280.0, 40.0), true);
+    motion.retarget((176.0, 40.0), true);
+    assert_eq!(motion.current(), (280.0, 40.0));
+    assert!(motion.advance(80.0));
+    let visible = motion.current();
+    assert!(visible.0 > 176.0 && visible.0 < 280.0);
+    motion.retarget((280.0, 40.0), true);
+    assert_eq!(motion.current(), visible);
+    for _ in 0..80 {
+        motion.advance(16.0);
+    }
+    assert_eq!(motion.current(), (280.0, 40.0));
+    assert!(!motion.active());
+    motion.retarget((176.0, 40.0), false);
+    assert_eq!(motion.current(), (176.0, 40.0));
+    assert!(!motion.active());
+}
+
+#[test]
 fn panel_response_reaches_the_last_tenth_within_one_hundred_eighty_milliseconds() {
     let mut motion = Motion::default();
     motion.update(1.0, 180.0);
@@ -16,9 +38,9 @@ fn panel_response_reaches_the_last_tenth_within_one_hundred_eighty_milliseconds(
 fn compact_sizes_preserve_the_open_panel_and_reverse_without_jumping() {
     let mut motion = Motion::default();
     for (size, music, idle) in [
-        (CompactSize::Small, 232.0, 112.0),
-        (CompactSize::Medium, 280.0, 126.0),
-        (CompactSize::Large, 344.0, 150.0),
+        (CompactSize::Small, 232.0, 156.0),
+        (CompactSize::Medium, 280.0, 176.0),
+        (CompactSize::Large, 344.0, 196.0),
     ] {
         motion.snap(0.0);
         assert_eq!(motion.size_for(true, size), (music, 40.0));
@@ -69,7 +91,7 @@ fn moving_capsule_reverses_from_its_current_geometry() {
     let mut motion = Motion::default();
     assert!(motion.update(1.0, 90.0));
     let middle = motion.size(false);
-    assert!(middle.0 > 126.0 && middle.0 < 584.0);
+    assert!(middle.0 > 176.0 && middle.0 < 584.0);
     assert!(motion.update(0.0, 0.0));
     assert_eq!(motion.size(false), middle);
     assert!(motion.update(0.0, 100.0));

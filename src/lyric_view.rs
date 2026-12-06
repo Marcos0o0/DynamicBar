@@ -1,5 +1,5 @@
 use crate::{
-    draw::{INK, Surface, paint_lyric_text, paint_text},
+    draw::{INK, Surface, paint_active_lyric_text, paint_lyric_text, paint_text},
     media::Snapshot,
 };
 use dynamicbar_native_preview::{
@@ -98,6 +98,7 @@ struct State {
     motion: Motion,
     from: Option<Surface>,
     to: Option<Surface>,
+    glow: Option<Surface>,
     dpi: u32,
 }
 
@@ -235,20 +236,23 @@ impl State {
         let Some(to) = &self.to else { return };
         let progress = self.motion.progress(now);
         if let Some(from) = &self.from {
-            let distance = crate::controls::scale(6, self.dpi) as f32;
+            let distance = crate::controls::scale(8, self.dpi) as f32;
             blend(
                 dc,
                 from,
                 (-distance * progress).round() as i32,
                 1.0 - progress,
             );
-            blend(
-                dc,
-                to,
-                (distance * (1.0 - progress)).round() as i32,
-                progress,
-            );
+            let y = (distance * (1.0 - progress)).round() as i32;
+            if let Some(glow) = &self.glow {
+                let pulse = 4.0 * progress * (1.0 - progress);
+                blend(dc, glow, y, progress * (0.35 + 0.65 * pulse));
+            }
+            blend(dc, to, y, progress);
         } else {
+            if let Some(glow) = &self.glow {
+                blend(dc, glow, 0, 0.35);
+            }
             blend(dc, to, 0, 1.0);
         }
     }
@@ -279,18 +283,18 @@ impl State {
             right: width - px(4),
             bottom: px(bottom).min(height),
         };
+        self.glow = None;
         if self.text.active {
             let glyphs = clear(width, height)?;
-            if !paint_lyric_text(glyphs.dc, area(66, 118), &self.text.current, px(21), INK) {
+            if !paint_active_lyric_text(glyphs.dc, area(43, 137), &self.text.current, px(25), INK) {
                 return Err(windows::core::Error::from_thread());
             }
-            let glow = soft_glow(&glyphs, px(3).max(1))?;
-            blend(image.dc, &glow, 0, 1.0);
+            self.glow = Some(soft_glow(&glyphs, px(4).max(1))?);
             blend(image.dc, &glyphs, 0, 1.0);
         } else {
             paint_lyric_text(
                 image.dc,
-                area(66, 118),
+                area(43, 137),
                 &self.text.current,
                 px(16),
                 crate::draw::MUTED,
@@ -298,18 +302,18 @@ impl State {
         }
         paint_text(
             image.dc,
-            area(28, 50),
+            area(16, 38),
             &self.text.previous,
-            px(14),
-            0x92949f,
+            px(13),
+            0x858894,
             false,
         );
         paint_text(
             image.dc,
-            area(140, 162),
+            area(148, 170),
             &self.text.next,
-            px(14),
-            0x92949f,
+            px(13),
+            0x858894,
             false,
         );
         self.to = Some(image);
@@ -487,20 +491,37 @@ pub fn check() -> Result<()> {
         );
         state.prepare(px(318), px(180), dpi).unwrap();
         let old = image(&state, now);
-        for (top, bottom) in [(28, 50), (66, 118), (140, 162)] {
+        for (top, bottom) in [(16, 38), (43, 137), (148, 170)] {
             assert!(
                 (px(top)..px(bottom))
                     .any(|y| (0..px(318)).any(|x| old[((y * px(318) + x) * 4 + 3) as usize] > 0)),
                 "A lyric row must contain rendered text at {dpi} DPI"
             );
         }
-        for (top, bottom) in [(72, 80), (100, 110)] {
+        let mut in_line = false;
+        let mut lines = 0;
+        for y in px(43)..px(137) {
+            let ink = (0..px(318)).any(|x| old[((y * px(318) + x) * 4 + 3) as usize] > 80);
+            if ink && !in_line {
+                lines += 1;
+            }
+            in_line = ink;
+        }
+        assert!(
+            lines >= 3,
+            "A long current lyric must wrap across three rows at {dpi} DPI"
+        );
+        for y in [px(43), px(137) - 1] {
             assert!(
-                (px(top)..px(bottom))
-                    .any(|y| (0..px(318)).any(|x| old[((y * px(318) + x) * 4 + 3) as usize] > 80)),
-                "A long current lyric must use both text rows at {dpi} DPI"
+                (0..px(318)).all(|x| old[((y * px(318) + x) * 4 + 3) as usize] < 80),
+                "Current lyric glyphs must leave room above and below at {dpi} DPI"
             );
         }
+        state.prepare(px(318), px(180), dpi).unwrap();
+        assert!(
+            image(&state, now) == old,
+            "An idle repaint must remain stable"
+        );
         state.from = state.composition(now).unwrap();
         state.text.previous = state.text.current.clone();
         state.text.current = state.text.next.clone();
@@ -520,8 +541,8 @@ pub fn check() -> Result<()> {
             image(&state, now) == old,
             "The first fade frame must match the previous image at {dpi} DPI"
         );
-        let mid = image(&state, now + Duration::from_millis(90));
-        let end = image(&state, now + Duration::from_millis(180));
+        let mid = image(&state, now + Duration::from_millis(110));
+        let end = image(&state, now + Duration::from_millis(220));
         assert!(
             mid != old,
             "The middle frame must differ from the old image"
@@ -533,7 +554,7 @@ pub fn check() -> Result<()> {
         state.motion.stop();
         state.from = None;
         assert!(
-            image(&state, now + Duration::from_millis(180)) == end,
+            image(&state, now + Duration::from_millis(220)) == end,
             "The final fade frame must match the resting image"
         );
     }

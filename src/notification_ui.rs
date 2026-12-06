@@ -152,7 +152,7 @@ impl Embedded {
             if visible && !active {
                 VIEW.set(Some(self.hwnd));
                 STATE.with(|s| s.borrow_mut().history.dismiss_preview());
-                // Returning to Avisos requires revealing private content again.
+                // Returning to Notificaciones requires revealing private content again.
                 SendMessageW(self.hwnd, WM_APP + 62, None, None);
             } else if !visible && active {
                 clear_view(self.hwnd);
@@ -245,7 +245,7 @@ fn choose_more(hwnd: HWND, c: &Context) -> Option<i32> {
                 w!("Conservar en Bandeja"),
                 selected && (!private || c.reveal) && !c.demo,
             ),
-            (REMOVE, w!("Descartar aviso"), selected),
+            (REMOVE, w!("Descartar notificación"), selected),
             (
                 PENDING,
                 if c.pending_only {
@@ -410,23 +410,23 @@ fn selection(hwnd: HWND, c: &Context) {
             }
         }).unwrap_or_else(|| {
             if !c.ids.is_empty() {
-                "Selecciona un aviso para ver su contenido."
+                "Selecciona una notificación para ver su contenido."
             } else if s.history.entries.is_empty() {
                 if c.demo {
-                    "Aquí leerás los avisos de tus aplicaciones. Esta demostración no recibe notificaciones de Windows."
+                    "Aquí leerás las notificaciones de tus aplicaciones. Esta demostración no recibe notificaciones de Windows."
                 } else if s.request.is_some() {
                     "Esperando el permiso de Windows. Cerrar cancela esta solicitud."
                 } else if s.worker.is_some() {
-                    "Esperando avisos nuevos. No se carga el historial anterior de Windows; las apps silenciadas no aparecen."
+                    "Esperando notificaciones nuevas. No se carga el historial anterior de Windows; las apps silenciadas no aparecen."
                 } else if s.installation == Some(Installation::Unavailable) {
                     "No se pudo comprobar la instalación. Vuelve a pulsar Activar recepción para reintentar; no se ha solicitado permiso."
                 } else {
                     if s.status=="Pausado · pulsa Activar para solicitar acceso a Windows" || s.status=="Recepción pausada · historial conservado en esta sesión" {
-                        "La recepción está pausada. Activar recepción solicita acceso a Windows; no importa avisos anteriores."
+                        "La recepción está pausada. Activar recepción solicita acceso a Windows; no importa notificaciones anteriores."
                     } else {s.status}
                 }
             } else if c.pending_only && s.history.unread() == 0 {
-                "No hay avisos pendientes. Desactiva Solo pendientes para ver los leídos."
+                "No hay notificaciones pendientes. Desactiva Solo pendientes para ver las leídas."
             } else if c.pending_only {
                 "Sin coincidencias pendientes. Cambia la búsqueda o desactiva Solo pendientes."
             } else if s.history.private {
@@ -522,19 +522,19 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
             } else if c.pending_only {
                 "Todo al día"
             } else {
-                "Tus avisos, sin interrupciones"
+                "Tus notificaciones, sin interrupciones"
             },
         );
-        let body = (height - s(82)).max(1);
+        let body = (height - s(92)).max(1);
         for (id, x, y, w, h) in [
-            (SEARCH, 0, 0, width - s(92), s(30)),
-            (UNMUTE, width - s(84), 0, s(84), s(30)),
-            (LIST, 0, s(42), left, body),
-            (1120, s(8), s(64), width - s(16), s(28)),
+            (SEARCH, 0, s(10), width - s(92), s(30)),
+            (UNMUTE, width - s(84), s(10), s(84), s(30)),
+            (LIST, 0, s(52), left, body),
+            (1120, s(8), s(74), width - s(16), s(28)),
             (
                 CONTENT,
                 if empty { s(8) } else { right },
-                if empty { s(100) } else { s(42) },
+                if empty { s(110) } else { s(52) },
                 if empty { width - s(16) } else { width - right },
                 if empty { s(94) } else { body },
             ),
@@ -698,7 +698,7 @@ fn refresh_content(hwnd: HWND, c: &mut Context, keep_reveal: bool) {
                     s.history.entries.len(),
                     s.history.unread(),
                     if c.demo {
-                        "Demostración sintética · no lee avisos de Windows"
+                        "Demostración sintética · no lee notificaciones de Windows"
                     } else {
                         s.status
                     }
@@ -732,7 +732,7 @@ fn activate(hwnd: HWND, owner: HWND) {
             if listener.GetAccessStatus()? == UserNotificationListenerAccessStatus::Allowed {
                 s.worker = Some(Worker::start(owner).map_err(windows::core::Error::from)?);
                 s.history.reset_baseline();
-                s.status = "Preparando recepción · ignorando avisos anteriores";
+                s.status = "Preparando recepción · ignorando notificaciones anteriores";
             } else {
                 s.request = Some((listener.RequestAccessAsync()?, Instant::now()));
                 s.status = "Esperando tu decisión en el permiso de Windows";
@@ -741,7 +741,7 @@ fn activate(hwnd: HWND, owner: HWND) {
             Ok(())
         })();
         if result.is_err() {
-            s.status = "Windows no permite recibir avisos desde esta instalación. Se necesita compatibilidad y permiso. Consulta la guía de Avisos.";
+            s.status = "Windows no permite recibir notificaciones desde esta instalación. Se necesita compatibilidad y permiso. Consulta la guía de Notificaciones.";
         }
     });
 }
@@ -764,13 +764,13 @@ fn poll(hwnd: HWND, owner: HWND) {
                 Ok(worker) => {
                     s.worker = Some(worker);
                     s.history.reset_baseline();
-                    s.status = "Preparando recepción · sin importar avisos anteriores";
+                    s.status = "Preparando recepción · sin importar notificaciones anteriores";
                 }
                 Err(_) => s.status = "No se pudo iniciar la recepción. Reintenta.",
             },
             Ok(UserNotificationListenerAccessStatus::Denied) => {
                 s.status =
-                    "Acceso denegado · habilita la escucha de avisos en la privacidad de Windows"
+                    "Acceso denegado · habilita la escucha de notificaciones en la privacidad de Windows"
             }
             _ => s.status = "No se concedió acceso. Puedes volver a activar para reintentar.",
         }
@@ -819,11 +819,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             preflight((*(l.0 as *const Context)).demo);
             let embedded = (*(l.0 as *const Context)).embedded;
             crate::dialog_theme::apply(hwnd, if embedded { READ } else { SAVE });
-            let _ = crate::dialog_theme::accessible_name(hwnd, LIST, "Avisos de esta sesión");
+            let _ =
+                crate::dialog_theme::accessible_name(hwnd, LIST, "Notificaciones de esta sesión");
             let _ = crate::dialog_theme::accessible_name(
                 hwnd,
                 CONTENT,
-                "Contenido del aviso seleccionado",
+                "Contenido de la notificación seleccionada",
             );
             let _ = crate::dialog_theme::search_shortcuts(hwnd, SEARCH);
             if let Ok(control) = GetDlgItem(Some(hwnd), SEARCH) {
@@ -960,7 +961,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     w!(
                         "¿Vaciar solo la lista de Nunvi? El Centro de notificaciones de Windows se conserva."
                     ),
-                    w!("Vaciar avisos"),
+                    w!("Vaciar notificaciones"),
                     MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
                 ) == IDYES
                 {
@@ -1000,7 +1001,7 @@ fn template() -> Vec<u32> {
             "STATIC",
             0,
             [12, 10, 366, 20],
-            "Avisos de otras aplicaciones · solo esta sesión. Las acciones no cambian los avisos de Windows.",
+            "Notificaciones de esta sesión · las acciones no cambian las de Windows.",
         ),
         (1121, "STATIC", 0, [12, 42, 34, 12], "Buscar"),
         (
@@ -1073,7 +1074,7 @@ fn template() -> Vec<u32> {
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
             [12, 216, 366, 16],
-            "Ocultar el contenido de los avisos",
+            "Ocultar el contenido de las notificaciones",
         ),
         (
             ACTIVATE,
@@ -1131,7 +1132,7 @@ fn template() -> Vec<u32> {
     );
     dword(&mut out, 0);
     out.extend([items.len() as u16, 0, 0, 390, 356, 0, 0]);
-    text(&mut out, "Nunvi · Avisos");
+    text(&mut out, "Nunvi · Notificaciones");
     out.push(10);
     text(&mut out, "Segoe UI");
     for (id, class, style, rect, caption) in items {
@@ -1178,7 +1179,7 @@ pub fn render(path: &std::path::Path, empty: bool) -> Result<()> {
                 created: 1,
                 app_id: "demo".into(),
                 app: "Correo de ejemplo".into(),
-                title: "Un aviso de demostración".into(),
+                title: "Una notificación de demostración".into(),
                 body: "Contenido sintético".into(),
             }],
             Instant::now(),
@@ -1206,11 +1207,15 @@ pub fn render(path: &std::path::Path, empty: bool) -> Result<()> {
         )
         .and_then(|hwnd| {
             assert!(!IsWindowVisible(hwnd).as_bool());
-            crate::dialog_theme::check_accessible_name(hwnd, LIST, "Avisos de esta sesión")?;
+            crate::dialog_theme::check_accessible_name(
+                hwnd,
+                LIST,
+                "Notificaciones de esta sesión",
+            )?;
             crate::dialog_theme::check_accessible_name(
                 hwnd,
                 CONTENT,
-                "Contenido del aviso seleccionado",
+                "Contenido de la notificación seleccionada",
             )?;
             let mut content = [0u16; 1024];
             let control = GetDlgItem(Some(hwnd), CONTENT)?;
@@ -1225,7 +1230,7 @@ pub fn render(path: &std::path::Path, empty: bool) -> Result<()> {
                 Some(WPARAM(0)),
                 Some(LPARAM(label.as_mut_ptr() as isize)),
             );
-            assert!(!String::from_utf16_lossy(&label).contains("Nuevo aviso"));
+            assert!(!String::from_utf16_lossy(&label).contains("Nueva notificación"));
             assert!(saved_selection(hwnd, &c).is_none());
             // Only synthetic state is used below; no reception, clipboard or persistence actions.
             c.demo = false;
@@ -1243,7 +1248,7 @@ pub fn render(path: &std::path::Path, empty: bool) -> Result<()> {
             let item = saved_selection(hwnd, &c).expect("visible notice can be saved as text");
             assert_eq!(
                 item.value,
-                "Correo de ejemplo\nUn aviso de demostración\n\nContenido sintético"
+                "Correo de ejemplo\nUna notificación de demostración\n\nContenido sintético"
             );
             assert!(item.reminder.is_none());
             SendMessageW(control, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(8)));
@@ -1285,7 +1290,10 @@ pub fn render(path: &std::path::Path, empty: bool) -> Result<()> {
             assert!(c.ids.is_empty());
             assert_eq!(STATE.with(|s| s.borrow().history.entries.len()), 1);
             let len = GetWindowTextW(control, &mut content).max(0) as usize;
-            assert!(String::from_utf16_lossy(&content[..len]).contains("No hay avisos pendientes"));
+            assert!(
+                String::from_utf16_lossy(&content[..len])
+                    .contains("No hay notificaciones pendientes")
+            );
             let status = GetDlgItem(Some(hwnd), STATUS)?;
             let len = GetWindowTextW(status, &mut content).max(0) as usize;
             assert!(
@@ -1404,7 +1412,7 @@ fn check_embedded() -> Result<()> {
                 created: 1,
                 app_id: "synthetic".into(),
                 app: "App sintética".into(),
-                title: "Aviso incrustado".into(),
+                title: "Notificación incrustada".into(),
                 body: "Contenido sintético".into(),
             }],
             Instant::now(),
@@ -1439,7 +1447,7 @@ fn check_embedded() -> Result<()> {
             }
             let hwnd = view.hwnd();
             let held = STATE.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
-            STATE.with(|slot|slot.borrow_mut().status="Acceso denegado · habilita la escucha de avisos en la privacidad de Windows");
+            STATE.with(|slot|slot.borrow_mut().status="Acceso denegado · habilita la escucha de notificaciones en la privacidad de Windows");
             refresh(hwnd, &mut view.context);
             let mut problem = [0u16; 512];
             let len =
@@ -1482,7 +1490,11 @@ fn check_embedded() -> Result<()> {
                     child = GetWindow(control, GW_HWNDNEXT).ok();
                 }
             }
-            crate::dialog_theme::check_accessible_name(hwnd, LIST, "Avisos de esta sesión")?;
+            crate::dialog_theme::check_accessible_name(
+                hwnd,
+                LIST,
+                "Notificaciones de esta sesión",
+            )?;
             view.show(true);
             set(hwnd, SEARCH, "sintética");
             view.focus_search();
@@ -1564,7 +1576,7 @@ fn check_live_reading(hwnd: HWND, c: &mut Context) -> Result<()> {
         created: id as i64,
         app_id: "reading-check".into(),
         app: "Correo sintético".into(),
-        title: format!("Aviso {id}"),
+        title: format!("Notificación {id}"),
         body: (0..30).map(|n| format!("Línea {n}\n")).collect(),
     };
     STATE.with(|s| {
@@ -1684,7 +1696,7 @@ mod beta_preflight_tests {
             let state = slot.borrow();
             assert!(
                 state.installation.is_some(),
-                "Real Avisos must explain availability before activation"
+                "Real Notificaciones must explain availability before activation"
             );
             assert!(state.request.is_none() && state.worker.is_none());
         });

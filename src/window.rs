@@ -27,12 +27,12 @@ use windows::{
 
 use crate::panel::View;
 use crate::shelf_ui::{self, ShelfUi};
+use dynamicbar_native_preview::dock::Dock;
 use dynamicbar_native_preview::lyrics::{Lyrics, Song};
 use dynamicbar_native_preview::position::{self, Positions};
 use dynamicbar_native_preview::preferences::Preferences;
 use dynamicbar_native_preview::shelf::{Item, Section};
 use dynamicbar_native_preview::state::{Bounds, Motion, VolumeGesture};
-use dynamicbar_native_preview::visual::bar_outline;
 use std::sync::Arc;
 
 use crate::{
@@ -75,6 +75,7 @@ const SNOOZE_TIMER: usize = 13;
 const POINTER_TIMER: usize = 14;
 const SYSTEM_TIMER: usize = 15;
 const COPY_FEEDBACK_TIMER: usize = 16;
+const UPDATE_NOTICE_TIMER: usize = 17;
 pub const PC_TOOLS_OPEN: u32 = WM_APP + 66;
 const HELP_OPEN: u32 = WM_APP + 64;
 const PC_HELP: u32 = 820;
@@ -212,6 +213,7 @@ struct PositionDrag {
     grab_y: i32,
     original: Positions,
     original_y: Positions,
+    original_docks: Positions,
     monitor: HMONITOR,
     start: POINT,
     moved: bool,
@@ -269,6 +271,8 @@ struct App {
     time_panel: crate::time_panel::TimePanel,
     copies_panel: Option<crate::clipboard_ui::Embedded>,
     notices_panel: Option<crate::notification_ui::Embedded>,
+    mixer_panel: Option<crate::mixer_ui::Embedded>,
+    mixer_active: bool,
     sampler: crate::performance::Sampler,
     system_sample: Option<crate::performance::Sample>,
     system_timer: bool,
@@ -279,6 +283,9 @@ struct App {
     countdown_problem: bool,
     countdown_notice: Option<Instant>,
     copy_feedback: dynamicbar_native_preview::feedback::CopyFeedback,
+    update_checker: Option<crate::update_probe::Checker>,
+    update_available: Option<String>,
+    update_notice_until: Option<Instant>,
     hwnd: HWND,
     controls: Controls,
     renderer: Renderer,
@@ -288,6 +295,7 @@ struct App {
     preferences_problem: bool,
     positions: Positions,
     vertical_positions: Positions,
+    docks: Positions,
     position_problem: bool,
     position_drag: Option<PositionDrag>,
     position_error: Option<String>,
@@ -307,6 +315,9 @@ struct App {
     motion: Motion,
     target: f32,
     frame_at: Option<Instant>,
+    compact_resize: dynamicbar_native_preview::state::CompactResize,
+    resize_at: Option<Instant>,
+    resize_dock: Dock,
     frame_clock: Option<crate::frame_clock::FrameClock>,
     handoff: crate::handoff::Handoff,
     pinned: bool,
@@ -394,9 +405,16 @@ impl App {
         let countdown = loaded_countdown.unwrap_or_default();
         let loaded_positions = Positions::load(profile);
         let loaded_vertical = Positions::load(&profile.join("vertical-position"));
-        let position_problem = loaded_positions.is_err() || loaded_vertical.is_err();
+        let loaded_docks = Positions::load(&profile.join("dock-position"));
+        let position_problem = loaded_positions.is_err()
+            || loaded_vertical.is_err()
+            || match &loaded_docks {
+                Ok(positions) => positions.values().any(|v| Dock::from_code(v).is_none()),
+                Err(_) => true,
+            };
         let positions = loaded_positions.unwrap_or_default();
         let vertical_positions = loaded_vertical.unwrap_or_default();
+        let docks = loaded_docks.unwrap_or_default();
         let monitor = remembered_monitor(positions.last())
             .unwrap_or_else(|| unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) });
         Ok(Self {
@@ -404,6 +422,8 @@ impl App {
             time_panel,
             copies_panel: None,
             notices_panel: None,
+            mixer_panel: None,
+            mixer_active: false,
             sampler: Default::default(),
             system_sample: None,
             system_timer: false,
@@ -412,6 +432,7 @@ impl App {
             glow_motion: Default::default(),
             positions,
             vertical_positions,
+            docks,
             position_problem,
             position_drag: None,
             position_error: None,
@@ -419,6 +440,9 @@ impl App {
             countdown_problem,
             countdown_notice: None,
             copy_feedback: Default::default(),
+            update_checker: None,
+            update_available: None,
+            update_notice_until: None,
             hwnd,
             controls,
             renderer,
@@ -446,6 +470,9 @@ impl App {
             motion: Motion::default(),
             target: 0.0,
             frame_at: None,
+            compact_resize: Default::default(),
+            resize_at: None,
+            resize_dock: Dock::Top,
             frame_clock: if options.self_check || options.render_previews.is_some() {
                 None
             } else {
@@ -491,6 +518,10 @@ impl App {
     }
 
     fn select_view(&mut self, view: View) {
+        self.mixer_active = false;
+        if let Some(panel) = &self.mixer_panel {
+            panel.show(false);
+        }
         if let Some(panel) = &self.copies_panel {
             panel.show(false);
         }
@@ -523,6 +554,26 @@ impl App {
         self.repaint();
     }
 
+    fn open_mixer(&mut self) -> Result<()> {
+        if self.view != View::Music {
+            self.select_view(View::Music);
+        }
+        if self.mixer_panel.is_none() {
+            self.mixer_panel = Some(crate::mixer_ui::embedded(self.hwnd, self.demo)?);
+        }
+        self.mixer_active = true;
+        self.transition_panel = None;
+        self.layout = None;
+        self.open(true);
+        self.repaint();
+        if self.interactive
+            && let Some(panel) = &self.mixer_panel
+        {
+            panel.focus_first();
+        }
+        Ok(())
+    }
+
     fn schedule_system(&mut self) {
         let needed = self.view == View::System && self.full && !self.fullscreen_hidden;
         if needed && !self.system_timer {
@@ -536,6 +587,12 @@ impl App {
     }
 
     fn focus_view(&self) {
+        if self.mixer_active
+            && let Some(panel) = &self.mixer_panel
+        {
+            panel.focus_first();
+            return;
+        }
         if !self.interactive {
             return;
         }
@@ -560,7 +617,51 @@ impl App {
         }
     }
 
+    fn current_dock(&self) -> Dock {
+        monitor_position(self.monitor)
+            .ok()
+            .and_then(|(_, key)| Dock::from_code(self.docks.get_or(&key, 0)))
+            .unwrap_or_default()
+    }
+
+    fn update_hint_visible(&self) -> bool {
+        self.target == 0.0
+            && self
+                .update_notice_until
+                .is_some_and(|until| Instant::now() < until)
+            && !self.preferences.concentration
+            && !self.fullscreen_hidden
+            && self.reminder_alert.is_none()
+            && !self.volume_hud
+            && self.countdown_notice.is_none()
+            && self.copy_feedback.current(Instant::now()).is_none()
+            && crate::notification_ui::summary().1.is_none()
+    }
+    fn update_found(&mut self, version: String) {
+        if self.update_available.as_ref() == Some(&version) {
+            return;
+        }
+        crate::updates::set_available(Some(&version));
+        self.update_available = Some(version.clone());
+        if self.preferences.allow_notice(self.target == 1.0) && !self.fullscreen_hidden {
+            self.update_notice_until = Some(Instant::now() + std::time::Duration::from_secs(5));
+            if unsafe { SetTimer(Some(self.hwnd), UPDATE_NOTICE_TIMER, 5000, None) } == 0 {
+                self.update_notice_until = None;
+            }
+        }
+        let _ = crate::dialog_theme::accessible_name(
+            self.hwnd,
+            controls::QUICK_CONTROLS as i32,
+            &format!("Ajustes · Nunvi {version} disponible"),
+        );
+        self.repaint();
+    }
+
     fn build_transition_panel(&mut self) -> Result<()> {
+        self.renderer.set_mixer(self.mixer_active);
+        let dock = self.current_dock();
+        self.renderer.set_dock(dock);
+        self.controls.set_dock(dock);
         let dpi = self.dpi;
         let width = scale(584, dpi);
         let height = scale(352, dpi);
@@ -578,7 +679,7 @@ impl App {
                 &self.data,
                 true,
                 true,
-                self.view != View::Music,
+                self.view != View::Music || self.mixer_active,
                 Some(lyric),
                 false,
             );
@@ -599,8 +700,10 @@ impl App {
                 self.reminder_count,
                 dynamicbar_native_preview::reminders::unix_now(),
             );
-            self.controls
-                .sync_activity(activity.as_deref(), self.view == View::Music);
+            self.controls.sync_activity(
+                activity.as_deref(),
+                self.view == View::Music && !self.mixer_active,
+            );
         });
         let surface = self.renderer.paint(Frame {
             view: self.view,
@@ -717,21 +820,33 @@ impl App {
                 let _ = RestoreDC(output.dc, saved);
             }
         }
-        let child = match self.view {
-            View::Copies => self.copies_panel.as_mut().map(|panel| {
+        let child = if self.mixer_active {
+            self.mixer_panel.as_mut().map(|panel| {
                 let _ = panel.layout(width, height, dpi);
                 panel.hwnd()
-            }),
-            View::Notices => self.notices_panel.as_mut().map(|panel| {
-                let _ = panel.layout(width, height, dpi);
-                panel.hwnd()
-            }),
-            _ => None,
+            })
+        } else {
+            match self.view {
+                View::Copies => self.copies_panel.as_mut().map(|panel| {
+                    let _ = panel.layout(width, height, dpi);
+                    panel.hwnd()
+                }),
+                View::Notices => self.notices_panel.as_mut().map(|panel| {
+                    let _ = panel.layout(width, height, dpi);
+                    panel.hwnd()
+                }),
+                _ => None,
+            }
         };
         if let Some(child) = child {
             unsafe {
                 let saved = SaveDC(output.dc);
-                let _ = SetViewportOrgEx(output.dc, scale(32, dpi), scale(64, dpi), None);
+                let _ = SetViewportOrgEx(
+                    output.dc,
+                    scale(32, dpi),
+                    scale(if self.mixer_active { 62 } else { 64 }, dpi),
+                    None,
+                );
                 SendMessageW(
                     child,
                     WM_PRINT,
@@ -753,6 +868,7 @@ impl App {
     }
 
     fn render(&mut self) -> Result<()> {
+        self.renderer.set_mixer(self.mixer_active);
         self.renderer.set_glow_phase(self.glow_motion.seconds());
         self.renderer.set_accent(self.preferences.accent);
         self.renderer
@@ -772,6 +888,9 @@ impl App {
             self.copy_feedback.dismiss();
         }
         let copy_feedback = self.copy_feedback.current(now);
+        let update_hint = self.update_hint_visible();
+        self.renderer
+            .set_update(self.update_available.as_deref(), update_hint);
         if copy_feedback.is_none() {
             self.clear_copy_feedback();
         }
@@ -782,6 +901,9 @@ impl App {
             }
         }
         if self.fullscreen_hidden {
+            if let Some(panel) = &self.mixer_panel {
+                panel.show(false);
+            }
             self.handoff.finish();
             self.schedule_system();
             return Ok(());
@@ -802,38 +924,76 @@ impl App {
             width: info.rcWork.right - info.rcWork.left,
             height: info.rcWork.bottom - info.rcWork.top,
         };
-        let (width, height) = self.motion.size_for(
+        let dock = self.current_dock();
+        self.renderer.set_dock(dock);
+        self.controls.set_dock(dock);
+        let base = dock.size(
             self.data.track.is_some()
                 || self.reminder_count > 0
                 || self.countdown.phase != dynamicbar_native_preview::countdown::Phase::Idle
                 || notice_count > 0
-                || copy_feedback.is_some(),
+                || copy_feedback.is_some()
+                || update_hint,
             self.preferences.compact_size,
+            0.0,
+        );
+        self.compact_resize.retarget(
+            base,
+            !self.reduce_motion
+                && self.motion.progress < 1.0
+                && self.position_drag.is_none()
+                && self.resize_dock == dock,
+        );
+        self.resize_dock = dock;
+        if self.compact_resize.active()
+            && (self.resize_at.is_none()
+                || self.frame_at.is_none()
+                    && self
+                        .frame_clock
+                        .as_ref()
+                        .and_then(|clock| clock.handle())
+                        .is_none())
+        {
+            self.resize_at.get_or_insert_with(Instant::now);
+            if !self.schedule_frame(true) {
+                self.compact_resize.retarget(base, false);
+                self.resize_at = None;
+            }
+        }
+        if !self.compact_resize.active() {
+            self.resize_at = None;
+        }
+        let compact = self.compact_resize.current();
+        let p = self.motion.progress.clamp(0.0, 1.0);
+        let p = p * p * (3.0 - 2.0 * p);
+        let (width, height) = (
+            compact.0 + (584.0 - compact.0) * p,
+            compact.1 + (352.0 - compact.1) * p,
         );
         let dpi = self.dpi;
         let px = |dip| scale(dip, dpi);
-        let work = position::inset_work_area(work, px(584), px(32));
+        let work = if dock == Dock::Top {
+            position::inset_work_area(work, px(584), px(32))
+        } else {
+            work
+        };
         let key = monitor_position(self.monitor)?.1;
-        let bounds = position::place(
+        let bounds = dock.place(
             work,
             px(width.round() as i32),
             px(height.round() as i32),
-            position::vertical_inset(
-                work,
-                px(height.round() as i32),
-                self.vertical_positions.get_or(&key, 0),
-            ),
             self.positions.get(&key),
+            self.vertical_positions.get_or(&key, 0),
         );
-        let expanded_bounds = position::place(
+        let expanded_bounds = dock.place(
             work,
             px(584),
             px(352),
-            position::vertical_inset(work, px(352), self.vertical_positions.get_or(&key, 0)),
             self.positions.get(&key),
+            self.vertical_positions.get_or(&key, 0),
         );
         let content_offset =
-            crate::panel::content_offset(bounds, expanded_bounds, dpi, self.motion.progress);
+            dock.content_offset(bounds, expanded_bounds, dpi, self.motion.progress);
         let full = self.target == 1.0 && self.motion.progress == 1.0;
         let layered =
             unsafe { GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) } & WS_EX_LAYERED.0 as isize != 0;
@@ -904,6 +1064,7 @@ impl App {
             }),
         };
         let surface = if self.frame_at.is_some()
+            || self.compact_resize.active()
             || (self.motion.progress > 0.0 && self.motion.progress < 1.0)
         {
             self.renderer.paint_animation(frame, px(584), px(352))?
@@ -941,16 +1102,17 @@ impl App {
         }
         if full && new_geometry {
             unsafe {
-                let points: Vec<_> = bar_outline(
-                    bounds.width as f32 * 96.0 / dpi as f32,
-                    bounds.height as f32 * 96.0 / dpi as f32,
-                )
-                .into_iter()
-                .map(|(x, y)| POINT {
-                    x: (x * dpi as f32 / 96.0).round() as i32,
-                    y: (y * dpi as f32 / 96.0).round() as i32,
-                })
-                .collect();
+                let points: Vec<_> = dock
+                    .outline(
+                        bounds.width as f32 * 96.0 / dpi as f32,
+                        bounds.height as f32 * 96.0 / dpi as f32,
+                    )
+                    .into_iter()
+                    .map(|(x, y)| POINT {
+                        x: (x * dpi as f32 / 96.0).round() as i32,
+                        y: (y * dpi as f32 / 96.0).round() as i32,
+                    })
+                    .collect();
                 let region = CreatePolygonRgn(&points, WINDING);
                 if region.is_invalid() || SetWindowRgn(self.hwnd, Some(region), false) == 0 {
                     let _ = DeleteObject(region.into());
@@ -1008,7 +1170,7 @@ impl App {
                 &self.data,
                 full,
                 bounds.width >= px(560) && bounds.height >= px(348),
-                self.view != View::Music,
+                self.view != View::Music || self.mixer_active,
                 Some(lyric_panel),
                 self.seek_gesture.is_some(),
             );
@@ -1030,7 +1192,10 @@ impl App {
             );
             self.controls.sync_activity(
                 activity.as_deref(),
-                self.view == View::Music && bounds.width >= px(560) && bounds.height >= px(348),
+                self.view == View::Music
+                    && !self.mixer_active
+                    && bounds.width >= px(560)
+                    && bounds.height >= px(348),
             );
             self.shelf.visibility_for(
                 full,
@@ -1060,6 +1225,12 @@ impl App {
                 }
                 panel.show(self.view == View::Notices);
             }
+            if let Some(panel) = &mut self.mixer_panel {
+                if new_geometry {
+                    panel.layout(bounds.width, bounds.height, dpi)?;
+                }
+                panel.show(self.mixer_active);
+            }
             if self.focus_when_open {
                 self.focus_when_open = false;
                 self.focus_view();
@@ -1085,6 +1256,9 @@ impl App {
                 .ok()?;
             }
         } else {
+            if let Some(panel) = &self.mixer_panel {
+                panel.show(false);
+            }
             self.time_panel.show(false);
             if let Some(panel) = &self.copies_panel {
                 panel.show(false);
@@ -1226,6 +1400,12 @@ impl App {
         self.fullscreen_hidden = hidden;
         self.clock();
         if hidden {
+            if let Some(panel) = &self.mixer_panel {
+                panel.show(false);
+            }
+            self.resize_at = None;
+            self.compact_resize
+                .retarget(self.compact_resize.current(), false);
             self.clear_copy_feedback();
             self.countdown_notice = None;
             crate::notification_ui::suppress(true);
@@ -1655,46 +1835,52 @@ impl App {
     }
 
     fn frame(&mut self) {
-        let Some(last) = self.frame_at else {
-            if self.controls.advance_lyrics(Instant::now()) {
-                if !self.schedule_frame(false) {
-                    self.controls.stop_lyrics();
-                    self.stop_frames();
-                }
-            } else {
-                self.stop_frames();
-            }
-            return;
-        };
         let now = Instant::now();
-        if self
-            .motion
-            .update(self.target, now.duration_since(last).as_secs_f32() * 1000.0)
-        {
-            self.frame_at = Some(now);
-        } else {
-            self.frame_at = None;
+        let interval_ms = self
+            .frame_at
+            .or(self.resize_at)
+            .map_or(0.0, |last| now.duration_since(last).as_secs_f64() * 1000.0);
+        let was_opening = self.frame_at.is_some();
+        if let Some(last) = self.frame_at {
+            self.frame_at = self
+                .motion
+                .update(self.target, now.duration_since(last).as_secs_f32() * 1000.0)
+                .then_some(now);
+        }
+        let was_resizing = self.compact_resize.active();
+        if let Some(last) = self.resize_at {
+            self.resize_at = self
+                .compact_resize
+                .advance(now.duration_since(last).as_secs_f32() * 1000.0)
+                .then_some(now);
         }
         let render_started = Instant::now();
-        self.repaint();
+        if was_opening || was_resizing {
+            self.repaint();
+        }
         if self.trace_motion && self.traced_frames < 96 {
             eprintln!(
                 "PACE target={} interval_ms={:.3} render_ms={:.3} progress={:.5}",
                 self.target,
-                now.duration_since(last).as_secs_f64() * 1000.0,
+                interval_ms,
                 render_started.elapsed().as_secs_f64() * 1000.0,
                 self.motion.progress
             );
         }
         let lyric_active = self.controls.advance_lyrics(now);
-        if (self.frame_at.is_some() || lyric_active) && !self.schedule_frame(false) {
+        if (self.frame_at.is_some() || self.compact_resize.active() || lyric_active)
+            && !self.schedule_frame(false)
+        {
             self.frame_at = None;
             self.controls.stop_lyrics();
             self.stop_frames();
             self.motion.snap(self.target);
+            self.compact_resize
+                .retarget(self.compact_resize.current(), false);
+            self.resize_at = None;
             self.repaint();
         }
-        if self.frame_at.is_none() && !lyric_active {
+        if self.frame_at.is_none() && !self.compact_resize.active() && !lyric_active {
             self.stop_frames();
         }
     }
@@ -2064,6 +2250,7 @@ impl App {
             grab_y: (point.y - bounds.y).clamp(0, compact.height),
             original,
             original_y: self.vertical_positions.clone(),
+            original_docks: self.docks.clone(),
             monitor: self.monitor,
             start: point,
             moved: false,
@@ -2079,6 +2266,7 @@ impl App {
     }
 
     fn move_position_drag(&mut self) {
+        let old_dock = self.current_dock();
         let Some(drag) = self.position_drag.as_mut() else {
             return;
         };
@@ -2096,21 +2284,56 @@ impl App {
         let Ok((work, key)) = monitor_position(monitor) else {
             return;
         };
-        let work = position::inset_work_area(work, scale(584, self.dpi), scale(32, self.dpi));
+        let (side_width, _) = old_dock.size(
+            self.data.track.is_some(),
+            self.preferences.compact_size,
+            0.0,
+        );
+        let detach = scale(side_width.round() as i32 + 32, self.dpi);
+        let dock = old_dock.dragged(work, (point.x, point.y), scale(32, self.dpi), detach);
+        let work = if dock == Dock::Top {
+            position::inset_work_area(work, scale(584, self.dpi), scale(32, self.dpi))
+        } else {
+            work
+        };
         let Some((bounds, _)) = self.layout else {
             return;
         };
-        let fraction = position::fraction(work, bounds.width, point.x.saturating_sub(drag.grab));
+        let (closed_width, closed_height) = dock.size(
+            self.data.track.is_some(),
+            self.preferences.compact_size,
+            0.0,
+        );
+        let closed_width = scale(closed_width.round() as i32, self.dpi);
+        let closed_height = scale(closed_height.round() as i32, self.dpi);
+        if dock != old_dock {
+            drag.grab = (i64::from(drag.grab) * i64::from(closed_width)
+                / i64::from(bounds.width.max(1))) as i32;
+            drag.grab_y = (i64::from(drag.grab_y) * i64::from(closed_height)
+                / i64::from(bounds.height.max(1))) as i32;
+        }
+        let fraction = match dock {
+            Dock::Left => 0,
+            Dock::Right => 1000,
+            Dock::Top => position::fraction(work, closed_width, point.x.saturating_sub(drag.grab)),
+        };
         let y = position::fraction(
             Bounds {
                 x: work.y,
                 width: work.height,
                 ..work
             },
-            bounds.height,
+            closed_height,
             point.y.saturating_sub(drag.grab_y),
         );
-        if self.vertical_positions.set(&key, y).is_err() {
+        let y = if dock == Dock::Top && point.y <= work.y.saturating_add(scale(32, self.dpi)) {
+            0
+        } else {
+            y
+        };
+        if self.vertical_positions.set(&key, y).is_err()
+            || self.docks.set(&key, dock.code()).is_err()
+        {
             return;
         }
         if self.positions.set(&key, fraction).is_err() {
@@ -2127,20 +2350,16 @@ impl App {
         };
         let failed = commit
             && drag.moved
-            && (|| -> std::io::Result<()> {
-                self.vertical_positions
-                    .save(&self.preferences_directory.join("vertical-position"))?;
-                if let Err(error) = self.positions.save(&self.preferences_directory) {
-                    drag.original_y
-                        .save(&self.preferences_directory.join("vertical-position"))?;
-                    return Err(error);
-                }
-                Ok(())
-            })()
+            && position::save_layout(
+                &self.preferences_directory,
+                [&self.positions, &self.vertical_positions, &self.docks],
+                [&drag.original, &drag.original_y, &drag.original_docks],
+            )
             .is_err();
         if !commit || failed {
             self.positions = drag.original;
             self.vertical_positions = drag.original_y;
+            self.docks = drag.original_docks;
             self.monitor = drag.monitor;
         }
         if unsafe { GetCapture() } == self.hwnd {
@@ -2164,6 +2383,10 @@ impl App {
     }
 
     fn close(&mut self) {
+        if let Some(panel) = &self.mixer_panel {
+            panel.show(false);
+        }
+        self.update_checker = None;
         self.frame_at = None;
         self.stop_frames();
         crate::notification_ui::stop();
@@ -2715,17 +2938,22 @@ fn countdown_menu(hwnd: HWND, anchor: Option<HWND>) {
 }
 
 pub fn choose_position(owner: HWND) {
-    let Some((current, problem, key, original)) = APP.with(|slot| {
-        let app = slot.borrow();
-        let app = app.as_ref()?;
-        let key = monitor_position(app.monitor).ok()?.1;
-        Some((
-            app.positions.get(&key),
-            app.position_problem,
-            key,
-            app.positions.clone(),
-        ))
-    }) else {
+    let Some((current, current_dock, problem, key, original, original_y, original_docks)) = APP
+        .with(|slot| {
+            let app = slot.borrow();
+            let app = app.as_ref()?;
+            let key = monitor_position(app.monitor).ok()?.1;
+            Some((
+                app.positions.get(&key),
+                app.current_dock(),
+                app.position_problem,
+                key,
+                app.positions.clone(),
+                app.vertical_positions.clone(),
+                app.docks.clone(),
+            ))
+        })
+    else {
         return;
     };
     let choice = unsafe {
@@ -2736,17 +2964,24 @@ pub fn choose_position(owner: HWND) {
             menu,
             MF_STRING | MF_GRAYED,
             0,
-            w!("Posición horizontal · monitor actual"),
+            w!("Posición y borde · monitor actual"),
         );
-        for (id, label, fraction) in [
-            (1, w!("Izquierda"), 0),
-            (2, w!("Centro"), 500),
-            (3, w!("Derecha"), 1000),
+        for (id, label, fraction, dock) in [
+            (1, w!("Arriba · izquierda"), 0, Dock::Top),
+            (2, w!("Arriba · centro"), 500, Dock::Top),
+            (3, w!("Arriba · derecha"), 1000, Dock::Top),
+            (4, w!("Borde izquierdo · abrir hacia dentro"), 0, Dock::Left),
+            (
+                5,
+                w!("Borde derecho · abrir hacia dentro"),
+                1000,
+                Dock::Right,
+            ),
         ] {
             let _ = AppendMenuW(
                 menu,
                 MF_STRING
-                    | if current == fraction {
+                    | if current == fraction && current_dock == dock {
                         MF_CHECKED
                     } else {
                         MF_UNCHECKED
@@ -2777,7 +3012,7 @@ pub fn choose_position(owner: HWND) {
         let _ = DestroyMenu(menu);
         choice
     };
-    if !(1..=3).contains(&choice) {
+    if !(1..=5).contains(&choice) {
         return;
     }
     if problem
@@ -2794,9 +3029,36 @@ pub fn choose_position(owner: HWND) {
     {
         return;
     }
-    let mut next = original;
+    let mut next = original.clone();
+    let mut next_y = if problem {
+        Positions::default()
+    } else {
+        original_y.clone()
+    };
+    let mut next_docks = if problem {
+        Positions::default()
+    } else {
+        original_docks.clone()
+    };
+    let dock = match choice {
+        4 => Dock::Left,
+        5 => Dock::Right,
+        _ => Dock::Top,
+    };
+    let y = if dock == Dock::Top {
+        0
+    } else {
+        let old = next_y.get_or(&key, 0);
+        if current_dock == Dock::Top && old == 0 {
+            500
+        } else {
+            old
+        }
+    };
     let result = next
-        .set(&key, [0, 500, 1000][choice as usize - 1])
+        .set(&key, [0, 500, 1000, 0, 1000][choice as usize - 1])
+        .and_then(|_| next_y.set(&key, y))
+        .and_then(|_| next_docks.set(&key, dock.code()))
         .and_then(|_| {
             let root = APP.with(|slot| {
                 slot.borrow()
@@ -2804,18 +3066,20 @@ pub fn choose_position(owner: HWND) {
                     .map(|app| app.preferences_directory.clone())
             });
             let root = root.ok_or_else(|| std::io::Error::other("Perfil no disponible"))?;
-            if problem {
-                Positions::default().save(&root.join("vertical-position"))?;
-            }
-            next.save(&root)
+            position::save_layout(
+                &root,
+                [&next, &next_y, &next_docks],
+                [&original, &original_y, &original_docks],
+            )
         });
     APP.with(|slot| {
         if let Some(app) = slot.borrow_mut().as_mut() {
             if result.is_ok() {
+                app.collapse(false);
                 app.positions = next;
-                if problem {
-                    app.vertical_positions = Positions::default();
-                }
+                app.vertical_positions = next_y;
+                app.docks = next_docks;
+                app.transition_panel = None;
                 app.position_problem = false;
                 app.repaint();
             } else {
@@ -2884,7 +3148,7 @@ fn tray_menu(hwnd: HWND, w: WPARAM) -> i32 {
             menu,
             enabled,
             TRAY_NOTICES as usize,
-            w!("Avisos de Windows…"),
+            w!("Notificaciones de Windows…"),
         );
         let pending_label: Vec<_> = format!("Ver pendientes · {pending}")
             .encode_utf16()
@@ -3257,7 +3521,7 @@ fn pc_menu(hwnd: HWND) -> (u32, u64, Option<bool>, Option<bool>) {
             menu,
             MF_STRING,
             PC_NOTICES as usize,
-            w!("Avisos de Windows…"),
+            w!("Notificaciones de Windows…"),
         );
         let pending_label: Vec<_> = format!("Ver pendientes · {pending}")
             .encode_utf16()
@@ -4499,6 +4763,42 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     } else {
         (0, 0, None, None)
     };
+    if clicked
+        && matches!(command, controls::OPEN_MIXER | controls::VOLUME_MIXER)
+        && unsafe { IsWindowEnabled(hwnd) }.as_bool()
+    {
+        let result = APP.with(|slot| slot.borrow_mut().as_mut().map_or(Ok(()), App::open_mixer));
+        if let Err(error) = result {
+            let caption: Vec<_> =
+                format!("No se pudo abrir el mezclador ({:08X}).", error.code().0)
+                    .encode_utf16()
+                    .chain(Some(0))
+                    .collect();
+            unsafe {
+                MessageBoxW(
+                    Some(hwnd),
+                    windows::core::PCWSTR(caption.as_ptr()),
+                    w!("Nunvi"),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+        }
+        APP.with(|slot| {
+            if let Some(app) = slot.borrow_mut().as_mut() {
+                app.repaint();
+            }
+        });
+        return LRESULT(0);
+    }
+    if clicked && command == crate::mixer_ui::BACK {
+        APP.with(|slot| {
+            if let Some(app) = slot.borrow_mut().as_mut() {
+                app.select_view(View::Music);
+                app.focus_view();
+            }
+        });
+        return LRESULT(0);
+    }
     if pc_choice.0 == PC_HELP || message == TRAY_MESSAGE && tray_action == TRAY_HELP {
         let _ = unsafe { PostMessageW(Some(hwnd), HELP_OPEN, WPARAM(0), LPARAM(0)) };
         return LRESULT(0);
@@ -4849,6 +5149,33 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     } else {
         None
     };
+    if message == WM_LBUTTONUP
+        && unsafe { IsWindowEnabled(hwnd) }.as_bool()
+        && APP.with(|slot| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|app| app.as_ref().map(App::update_hint_visible))
+                .unwrap_or(false)
+        })
+    {
+        APP.with(|slot| {
+            if let Some(app) = slot.borrow_mut().as_mut() {
+                app.update_notice_until = None;
+                app.repaint();
+            }
+        });
+        if crate::updates::launch(false).is_err() {
+            unsafe {
+                MessageBoxW(
+                    Some(hwnd),
+                    w!("No se pudo abrir el actualizador. Usa Ajustes → Buscar actualizaciones."),
+                    TITLE,
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+        }
+        return LRESULT(0);
+    }
     let mut hotkey_failed = false;
     let mut preferences_failed = false;
     let handled = APP.with(|slot| {
@@ -4859,6 +5186,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             return false;
         };
         match message {
+            crate::update_probe::MESSAGE => {
+                if let Some(version)=app.update_checker.as_ref().and_then(|checker|checker.take()) {app.update_found(version);}
+            },
             MEDIA_MESSAGE => app.apply_snapshot(),
             WM_CLOSE => app.close(),
             crate::drag_drop::DROP_MESSAGE => {
@@ -5204,6 +5534,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     }
                 },
                 SNOOZE_TIMER => app.check_snooze(),
+                UPDATE_NOTICE_TIMER => {
+                    let _=unsafe {KillTimer(Some(hwnd),UPDATE_NOTICE_TIMER)};
+                    app.update_notice_until=None;app.repaint();
+                },
                 VISIBILITY_TIMER => app.refresh_visibility(),
                 HALO_TIMER => {
                     if app.glow_motion.advance(0.067,app.preferences.glow_motion,!app.preferences.glow_visible||app.reduce_motion||app.fullscreen_hidden) {
@@ -5247,6 +5581,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 let next_dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
                 if let Some(drag) = app.position_drag.as_mut() {
                     drag.grab = (i64::from(drag.grab) * i64::from(next_dpi) / i64::from(app.dpi.max(1))) as i32;
+                    drag.grab_y = (i64::from(drag.grab_y) * i64::from(next_dpi) / i64::from(app.dpi.max(1))) as i32;
                 }
                 app.dpi = next_dpi;
                 app.repaint();
@@ -5668,6 +6003,9 @@ pub fn run(options: Options) -> Result<()> {
     let result = (|| -> Result<()> {
         instance::mark(hwnd, options.demo)?;
         let mut app = App::new(hwnd, instance, &options, loaded, &profile)?;
+        if !options.demo && crate::update_probe::installed() {
+            app.update_checker = crate::update_probe::Checker::new(hwnd).ok();
+        }
         app.update_lyrics();
         app.update_reminders(true);
         app.clock();
@@ -6006,6 +6344,240 @@ fn check_stable_controls(app: &mut App) -> Result<()> {
     Ok(())
 }
 
+fn check_lateral(app: &mut App, folder: Option<&std::path::Path>) -> Result<()> {
+    let (_, key) = monitor_position(app.monitor)?;
+    for dpi in [96, 144] {
+        app.dpi = dpi;
+        for dock in [Dock::Left, Dock::Right] {
+            app.docks.set(&key, dock.code())?;
+            app.vertical_positions.set(&key, 500)?;
+            app.positions
+                .set(&key, if dock == Dock::Left { 0 } else { 1000 })?;
+            for view in [
+                View::Music,
+                View::Time,
+                View::Copies,
+                View::Shelf,
+                View::Notices,
+                View::System,
+            ] {
+                app.view = view;
+                app.motion.snap(1.0);
+                app.target = 1.0;
+                app.build_transition_panel()?;
+                for (index, progress) in [0.0, 0.15, 0.5, 0.85, 1.0, 0.5, 0.0]
+                    .into_iter()
+                    .enumerate()
+                {
+                    app.target = if index < 4 { 1.0 } else { 0.0 };
+                    if progress == 1.0 {
+                        app.target = 1.0;
+                    }
+                    app.motion.snap(progress);
+                    app.render()?;
+                    assert_eq!(app.current_dock(), dock);
+                    let (bounds, _) = app.layout.unwrap();
+                    let work = monitor_position(app.monitor)?.0;
+                    assert_eq!(
+                        if dock == Dock::Left {
+                            bounds.x
+                        } else {
+                            bounds.x + bounds.width
+                        },
+                        if dock == Dock::Left {
+                            work.x
+                        } else {
+                            work.x + work.width
+                        }
+                    );
+                    assert!(bounds.y >= work.y && bounds.y + bounds.height <= work.y + work.height);
+                    assert!(!unsafe { IsWindowVisible(app.hwnd) }.as_bool());
+                    if let Some(folder) = folder
+                        && (view == View::Music || progress == 1.0)
+                    {
+                        if progress == 1.0 {
+                            app.build_transition_panel()?;
+                            if let Some(panel) = &app.transition_panel {
+                                panel
+                                    .save_bmp(&folder.join(format!(
+                                        "dock-{dock:?}-{view:?}-{dpi}-composed.bmp"
+                                    )))?;
+                            }
+                        }
+                        let surface = crate::draw::Surface::new(bounds.width, bounds.height)?;
+                        unsafe {
+                            BitBlt(
+                                surface.dc,
+                                0,
+                                0,
+                                bounds.width,
+                                bounds.height,
+                                Some(HDC(GetPropW(app.hwnd, controls::BACKDROP).0)),
+                                0,
+                                0,
+                                SRCCOPY,
+                            )?;
+                        }
+                        surface.save_bmp(
+                            &folder.join(format!("dock-{dock:?}-{view:?}-{dpi}-{index}.bmp")),
+                        )?;
+                    }
+                }
+            }
+        }
+    }
+    app.docks.set(&key, Dock::Top.code())?;
+    app.positions.set(&key, 500)?;
+    app.vertical_positions.set(&key, 0)?;
+    app.dpi = 96;
+    app.view = View::System;
+    app.motion.snap(1.0);
+    app.target = 1.0;
+    app.render()?;
+    app.update_found("9.9.9".into());
+    assert_eq!(
+        app.view,
+        View::System,
+        "Update notice must preserve the active panel"
+    );
+    assert!(app.update_notice_until.is_none());
+    assert!(
+        app.update_checker.is_none(),
+        "Hidden checks must never start the network worker"
+    );
+    app.motion.snap(0.0);
+    app.target = 0.0;
+    app.update_notice_until = Some(Instant::now() + std::time::Duration::from_secs(5));
+    assert!(app.update_hint_visible());
+    let track = app.data.track.take();
+    app.preferences.compact_size = dynamicbar_native_preview::preferences::CompactSize::Small;
+    app.render()?;
+    assert!(
+        app.layout.unwrap().0.width >= scale(232, app.dpi),
+        "Update notices must use occupied width even without music"
+    );
+    if let Some(folder) = folder {
+        let (bounds, _) = app.layout.unwrap();
+        let surface = crate::draw::Surface::new(bounds.width, bounds.height)?;
+        unsafe {
+            BitBlt(
+                surface.dc,
+                0,
+                0,
+                bounds.width,
+                bounds.height,
+                Some(HDC(GetPropW(app.hwnd, controls::BACKDROP).0)),
+                0,
+                0,
+                SRCCOPY,
+            )?;
+        }
+        surface.save_bmp(&folder.join("update-notice-small.bmp"))?;
+    }
+    app.data.track = track;
+    app.preferences.concentration = true;
+    assert!(!app.update_hint_visible());
+    app.preferences.concentration = false;
+    app.update_available = None;
+    app.update_notice_until = None;
+    crate::updates::set_available(None);
+    Ok(())
+}
+
+fn check_ui_refinement(app: &mut App, folder: Option<&std::path::Path>) -> Result<()> {
+    use dynamicbar_native_preview::preferences::CompactSize;
+    app.view = View::Music;
+    app.mixer_active = false;
+    app.dpi = 96;
+    app.preferences.compact_size = CompactSize::Medium;
+    app.motion.snap(0.0);
+    app.target = 0.0;
+    app.reduce_motion = false;
+    app.compact_resize.retarget((280.0, 40.0), false);
+    app.data = Snapshot::demo();
+    app.render()?;
+    let track = app.data.track.take();
+    app.render()?;
+    assert_eq!(
+        app.layout.unwrap().0.width,
+        280,
+        "Removing music must start at the current visible width"
+    );
+    assert!(app.compact_resize.active());
+    app.resize_at = Some(Instant::now() - std::time::Duration::from_millis(90));
+    app.frame();
+    let width = app.layout.unwrap().0.width;
+    assert!(
+        width > 176 && width < 280,
+        "Music-to-clock resize must include intermediate frames"
+    );
+    app.resize_at = Some(Instant::now() - std::time::Duration::from_secs(2));
+    app.frame();
+    assert_eq!(app.layout.unwrap().0.width, 176);
+    assert!(!app.compact_resize.active());
+    app.preferences.glow_visible = true;
+    app.render()?;
+    let light = unsafe { GetPixel(HDC(GetPropW(app.hwnd, controls::BACKDROP).0), 88, 35) };
+    if let Some(folder) = folder {
+        let image = crate::draw::Surface::new(176, 40)?;
+        unsafe {
+            BitBlt(
+                image.dc,
+                0,
+                0,
+                176,
+                40,
+                Some(HDC(GetPropW(app.hwnd, controls::BACKDROP).0)),
+                0,
+                0,
+                SRCCOPY,
+            )?;
+        }
+        image.save_bmp(&folder.join("idle-glow.bmp"))?;
+    }
+    app.preferences.glow_visible = false;
+    app.render()?;
+    let dark = unsafe { GetPixel(HDC(GetPropW(app.hwnd, controls::BACKDROP).0), 88, 35) };
+    assert_ne!(light, dark, "Glow must be visible with no media session");
+    app.preferences.glow_visible = true;
+    app.data.track = track;
+    app.reduce_motion = true;
+    app.motion.snap(1.0);
+    app.target = 1.0;
+    app.open_mixer()?;
+    app.render()?;
+    assert!(app.mixer_active && app.view == View::Music);
+    let panel = app.mixer_panel.as_ref().unwrap();
+    assert_eq!(unsafe { GetParent(panel.hwnd()) }?, app.hwnd);
+    assert_ne!(
+        unsafe { GetWindowLongPtrW(panel.hwnd(), GWL_STYLE) } as u32 & WS_CHILD.0,
+        0
+    );
+    assert_eq!(
+        unsafe { GetWindowLongPtrW(app.controls.volume, GWL_STYLE) } as u32 & WS_VISIBLE.0,
+        0,
+        "Music sliders must not overlay mixer"
+    );
+    app.build_transition_panel()?;
+    if let Some(folder) = folder {
+        app.transition_panel
+            .as_ref()
+            .unwrap()
+            .save_bmp(&folder.join("mixer-integrated.bmp"))?;
+    }
+    app.set_suppressed(true);
+    assert_eq!(
+        unsafe { GetWindowLongPtrW(app.mixer_panel.as_ref().unwrap().hwnd(), GWL_STYLE) } as u32
+            & WS_VISIBLE.0,
+        0
+    );
+    app.fullscreen_hidden = false;
+    app.select_view(View::Music);
+    app.reduce_motion = false;
+    check_no_test_focus(app.hwnd);
+    Ok(())
+}
+
 /// Exercise the actual expanded composition without showing a window or using a real profile.
 pub(crate) fn check_transition(
     folder: Option<&std::path::Path>,
@@ -6299,14 +6871,8 @@ pub(crate) fn check_transition(
                     check_no_test_focus(hwnd);
                     assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
                     let panel = app.transition_panel.as_ref().unwrap();
-                    let selected_x = match view {
-                        View::Music => 73,
-                        View::Time => 141,
-                        View::Copies => 201,
-                        View::Shelf => 272,
-                        View::Notices => 341,
-                        View::System => 397,
-                    };
+                    let (nav_x, _, nav_width, _) = view.navigation_bounds();
+                    let selected_x = nav_x + nav_width / 2;
                     let selected_fill =
                         unsafe { GetPixel(panel.dc, scale(selected_x, dpi), scale(16, dpi)) }.0;
                     assert!(
@@ -6487,6 +7053,8 @@ pub(crate) fn check_transition(
                 app.trace_motion = false;
                 check_no_test_focus(hwnd);
             }
+            check_lateral(&mut app, folder)?;
+            check_ui_refinement(&mut app, folder)?;
             Ok(())
         })();
         unsafe {

@@ -36,12 +36,12 @@ impl Motion {
         let Some(started) = self.started else {
             return 1.0;
         };
-        let t = (now.saturating_duration_since(started).as_secs_f32() / 0.180).clamp(0.0, 1.0);
+        let t = (now.saturating_duration_since(started).as_secs_f32() / 0.220).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     }
     pub fn active(&self, now: Instant) -> bool {
         self.started.is_some_and(|started| {
-            now.saturating_duration_since(started) < Duration::from_millis(180)
+            now.saturating_duration_since(started) < Duration::from_millis(220)
         })
     }
     pub fn stop(&mut self) {

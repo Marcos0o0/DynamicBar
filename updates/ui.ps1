@@ -5,6 +5,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\core.ps1"
+$startupCore=Join-Path $PSScriptRoot 'startup.ps1'
+if (![IO.File]::Exists($startupCore)) {$startupCore=Join-Path $PSScriptRoot '..\pc-tools\core.ps1'}
+. $startupCore
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Net.Http, System.Security
 [Windows.Forms.Application]::EnableVisualStyles()
 $script:busy = $false
@@ -15,6 +18,7 @@ $base = 'https://dynamicbar-updates.marcos-godoy00001.workers.dev/'
 $stateDir = Join-Path $env:LOCALAPPDATA 'DynamicBarNativePreview\updates'
 $installDir = Join-Path $env:LOCALAPPDATA 'Programs\DynamicBarNative'
 $target = Join-Path $installDir 'DynamicBar.exe'
+$startupCommand=if ($Mode -eq 'Install') {New-StartupCommand $target} else {''}
 $profileLock = Join-Path $env:LOCALAPPDATA 'DynamicBarNativePreview\profile\instance.lock'
 $lock = $null
 $download = $null
@@ -92,6 +96,10 @@ function Set-Busy([bool]$value) {
     $check.Enabled = !$value
     $action.Enabled = !$value -and ($Mode -eq 'Install' -or $null -ne $script:release)
     $keyBox.Enabled = !$value
+    if ($Mode -eq 'Install') {
+        $lyricsChoice.Enabled = !$value
+        $startupChoice.Enabled = !$value -and $startupState.CanChange
+    }
     $close.Text = if ($value) { 'Cancelar' } else { 'Cerrar' }
 }
 function Save-Key([string]$key) {
@@ -162,6 +170,11 @@ function Wait-AppExit {
 function Read-AppVersion([string]$path) {
     return Read-ExecutableVersion $path
 }
+function Confirm-AppInstall {
+    return [Windows.Forms.MessageBox]::Show(
+        "Se reiniciara Nunvi. Guarda antes cualquier texto que aun no hayas anadido a la bandeja.`n`nTus archivos guardados, recordatorios y ajustes se conservan.",
+        'Instalar Nunvi', 'OKCancel', 'Information') -eq 'OK'
+}
 function Install-App([string]$payload, $release) {
     Assert-UpdateActive
     if (!(Test-Payload $payload $release)) { throw 'La descarga no coincide con su huella. La app anterior se conserva.' }
@@ -169,27 +182,55 @@ function Install-App([string]$payload, $release) {
     if ([IO.File]::Exists($target) -and (Test-NewerVersion (Read-AppVersion $target) $release.version)) {
         throw 'Ya tienes una version posterior instalada. No se permite bajar de version.'
     }
-    if ([Windows.Forms.MessageBox]::Show(
-        "Se reiniciara Nunvi. Guarda antes cualquier texto que aun no hayas anadido a la bandeja.`n`nTus archivos guardados, recordatorios y ajustes se conservan.",
-        'Instalar Nunvi', 'OKCancel', 'Information') -ne 'OK') { return }
+    if (!(Confirm-AppInstall)) { return }
     Validate-App $payload $release.version
     if ($script:cancelled) { throw 'Operacion cancelada.' }
     Wait-AppExit
     Assert-UpdateActive
+    $hadTarget=[IO.File]::Exists($target)
+    $privacySnapshot=$null; $privacyTouched=$false
+    $startupSnapshot=$null; $startupTouched=$false; $startupAllowed=$false
+    if ($Mode -eq 'Install') {
+        $privacySnapshot=Get-LyricsPreference (Split-Path $profileLock -Parent)
+        if ($startupState.CanChange) {
+            $startupSnapshot=Read-StartupRegistryValue
+            $approval=Read-StartupRegistryValue 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+            $startupAllowed=(Get-StartupChoice $startupCommand $hadTarget $startupSnapshot $approval).CanChange
+        }
+    }
     [IO.Directory]::CreateDirectory($installDir) | Out-Null
     Install-Payload $payload $target $release
-    $privacySnapshot=$null
     try {
-        if ($Mode -eq 'Install') { $privacySnapshot=Set-LyricsPreference (Split-Path $profileLock -Parent) $lyricsChoice.Checked }
+        if ($Mode -eq 'Install') {
+            $privacyTouched=$true
+            Set-LyricsPreference (Split-Path $profileLock -Parent) $lyricsChoice.Checked | Out-Null
+            if ($startupAllowed) {
+                $startupTouched=$true
+                Set-StartupEnabled $startupChoice.Checked $startupCommand {
+                    $entry=Read-StartupRegistryValue; if ($null -ne $entry) {return $entry.Value}
+                } {param($value) Write-StartupRegistration ([pscustomobject]@{Value=$value;Kind=[Microsoft.Win32.RegistryValueKind]::String})} {Remove-StartupRegistration}
+            }
+        }
         Set-AppShortcut ([Environment]::GetFolderPath('Programs')) $target $installDir
         Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null
     } catch {
-        if ([IO.File]::Exists($target + '.previous')) {
-            if ($null -ne $privacySnapshot) { Restore-LyricsPreference $privacySnapshot }
-            Restore-Previous $target
-            if ($Mode -ne 'Install' -or $lyricsChoice.Checked) { Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null }
+        $recoveryErrors=@()
+        # Attempt every recovery even if one resource can no longer be restored.
+        if ($startupTouched) {
+            try {Restore-StartupRegistration $startupSnapshot $startupCommand {
+                $entry=Read-StartupRegistryValue; if ($null -ne $entry) {return $entry.Value}
+            } {param($snapshot) Write-StartupRegistration $snapshot} {Remove-StartupRegistration}} catch {$recoveryErrors+=$_.Exception.Message}
         }
-        throw 'No se pudo abrir la nueva version. Se recupero la anterior si habia una copia instalada.'
+        if ($privacyTouched) {try {Restore-LyricsPreference $privacySnapshot} catch {$recoveryErrors+=$_.Exception.Message}}
+        try {
+            if ($hadTarget) {Restore-Previous $target}
+            else {[IO.File]::Delete($target)}
+        } catch {$recoveryErrors+=$_.Exception.Message}
+        if ($hadTarget -and !$recoveryErrors.Count -and ($Mode -ne 'Install' -or $lyricsChoice.Checked)) {
+            try {Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null} catch {$recoveryErrors+=$_.Exception.Message}
+        }
+        if ($recoveryErrors.Count) {throw ('La instalacion fallo. Revisa la recuperacion: '+($recoveryErrors -join ' '))}
+        throw 'La instalacion fallo. Se recuperaron la app y los ajustes anteriores.'
     }
     $script:release = $null
     $status.Text = "Nunvi $($release.version) instalado. Ya puedes usar el acceso de Inicio."
@@ -269,7 +310,7 @@ public static class NativeUpdateExit {
     $close.SetBounds(338, 273, 116, 34)
     $form.Controls.AddRange(@($heading,$versionLabel,$keyLabel,$keyBox,$status,$progress,$check,$action,$close))
     if ($Mode -eq 'Install') {
-        $form.ClientSize=[Drawing.Size]::new(480,505)
+        $form.ClientSize=[Drawing.Size]::new(480,575)
         $policy=[Windows.Forms.TextBox]::new()
         $policy.Multiline=$true; $policy.ReadOnly=$true; $policy.ScrollBars='Vertical'
         $policy.SetBounds(24,94,430,200)
@@ -280,7 +321,7 @@ La app guarda Bandeja, recordatorios y ajustes en este equipo. Copias y Avisos r
 
 Si permites las letras, LRCLIB recibe titulo, artista y duracion de la cancion para buscarlas. Tambien recibe la IP y los datos normales de HTTPS, con nombre/version de la app y URL de contacto. No necesita tu cuenta de musica. Desmarca la opcion inferior para evitar estas consultas; puedes cambiarla despues en Ajustes. Una consulta ya enviada puede terminar al desactivar.
 
-Las actualizaciones se buscan manualmente en el canal privado de Cloudflare. La clave de beta se guarda cifrada para tu usuario de Windows. Abrir archivos o enlaces los entrega a Windows y a la aplicacion asociada.
+Si hay una clave de beta guardada, la app instalada consulta novedades en Cloudflare al minuto de iniciar y cada seis horas. Solo muestra un aviso; descargar e instalar requiere tu accion. Tambien puedes buscar manualmente. La clave se guarda cifrada para tu usuario de Windows. Abrir archivos o enlaces los entrega a Windows y a la aplicacion asociada.
 
 Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRIVACY.md
 '@
@@ -288,10 +329,21 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
         $lyricsChoice.Text='Permitir consultas de letras a LRCLIB'
         $lyricsChoice.SetBounds(24,306,430,24)
         $lyricsChoice.Checked=(Get-LyricsPreference (Split-Path $profileLock -Parent)).Enabled
-        $status.SetBounds(24,344,430,70)
-        $progress.SetBounds(24,422,430,6)
-        $check.SetBounds(24,453,90,34);$action.SetBounds(124,453,204,34);$close.SetBounds(338,453,116,34)
-        $form.Controls.AddRange(@($policy,$lyricsChoice))
+        $startupChoice=[Windows.Forms.CheckBox]::new()
+        $startupChoice.Text='Iniciar Nunvi con Windows'
+        $startupChoice.SetBounds(24,338,430,24)
+        try {
+            $startupState=Get-StartupChoice $startupCommand ([IO.File]::Exists($target)) (Read-StartupRegistryValue) (Read-StartupRegistryValue 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run')
+        } catch {$startupState=[pscustomobject]@{Enabled=$false;CanChange=$false;Reason='No se pudo leer el inicio con Windows. No se modificara.'}}
+        $startupChoice.Checked=$startupState.Enabled
+        $startupChoice.Enabled=$startupState.CanChange
+        $startupNote=[Windows.Forms.Label]::new()
+        $startupNote.SetBounds(24,366,430,46)
+        $startupNote.Text=if ($startupState.Reason) {$startupState.Reason} else {'Puedes cambiarlo despues en Ajustes > Inicio con Windows.'}
+        $status.SetBounds(24,420,430,70)
+        $progress.SetBounds(24,498,430,6)
+        $check.SetBounds(24,529,90,34);$action.SetBounds(124,529,204,34);$close.SetBounds(338,529,116,34)
+        $form.Controls.AddRange(@($policy,$lyricsChoice,$startupChoice,$startupNote))
     }
     if ($Mode -eq 'Install') { $keyBox.Visible = $false; $keyLabel.Visible = $false; $check.Visible = $false }
     $savedKey = Join-Path $stateDir 'access.bin'
@@ -356,10 +408,10 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
 } finally {
     if ($client) { $client.Dispose() }
     if ($lock) { $lock.Dispose() }
-    # Only our two embedded scripts, in the unique helper directory created by Rust.
+    # Only our embedded scripts, in the unique helper directory created by Rust.
     if ((Split-Path $PSScriptRoot -Leaf) -match '^helper-[0-9]+-[0-9]+$' -and
         [IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent)) -eq [IO.Path]::GetFullPath($stateDir)) {
-        foreach ($name in @('ui.ps1','core.ps1')) {
+        foreach ($name in @('ui.ps1','core.ps1','startup.ps1')) {
             try { [IO.File]::Delete((Join-Path $PSScriptRoot $name)) } catch {}
         }
         try { [IO.Directory]::Delete($PSScriptRoot) } catch {}

@@ -34,6 +34,8 @@ pub const OPEN_TIME: u32 = 141;
 pub const OPEN_COPIES: u32 = 142;
 pub const OPEN_NOTICES: u32 = 143;
 pub const OPEN_SYSTEM: u32 = 144;
+pub const OPEN_MIXER: u32 = 145;
+pub const VOLUME_MIXER: u32 = 105;
 pub const VOLUME_BEGIN: u32 = WM_APP + 3;
 pub const VOLUME_END: u32 = WM_APP + 4;
 pub const SEEK_BEGIN: u32 = WM_APP + 5;
@@ -71,6 +73,8 @@ pub struct Controls {
     copies: HWND,
     notices: HWND,
     system: HWND,
+    mixer: HWND,
+    mixer_fit: Cell<bool>,
     activity_caption: String,
     font: HFONT,
     fonts_at_dpi: u32,
@@ -122,11 +126,11 @@ impl Controls {
             controls.quick = button(w!("Ajustes"), QUICK_CONTROLS)?;
             controls.time = button(w!("Tiempo"), OPEN_TIME)?;
             controls.copies = button(w!("Copias"), OPEN_COPIES)?;
-            controls.notices = button(w!("Avisos"), OPEN_NOTICES)?;
+            controls.notices = button(w!("Notificaciones"), OPEN_NOTICES)?;
             controls.system = button(w!("Equipo"), OPEN_SYSTEM)?;
+            controls.mixer = button(w!("Mezclador de volumen…"), OPEN_MIXER)?;
             controls.activity = button(w!("En curso"), ACTIVITY)?;
-            controls.volume_label =
-                control(w!("STATIC"), w!("Volumen"), WINDOW_STYLE::default(), 105)?;
+            controls.volume_label = button(w!("Volumen"), VOLUME_MIXER)?;
             controls.volume = control(
                 TRACKBAR_CLASSW,
                 w!("Volumen del PC"),
@@ -171,7 +175,6 @@ impl Controls {
                 Some(WPARAM(0)),
                 Some(LPARAM(w!("Sin línea actual").0 as isize)),
             );
-            style_label(controls.volume_label)?;
             BRUSHES.set((
                 CreateSolidBrush(rgb(BACK)),
                 CreateSolidBrush(rgb(FIELD)),
@@ -191,6 +194,10 @@ impl Controls {
                     (controls.buttons[1], w!("Canción anterior")),
                     (controls.buttons[2], w!("Reproducir o pausar")),
                     (controls.buttons[3], w!("Canción siguiente")),
+                    (
+                        controls.volume_label,
+                        w!("Abrir el mezclador de aplicaciones"),
+                    ),
                     (
                         controls.activity,
                         w!("En curso: ver pendientes y acciones del temporizador"),
@@ -293,6 +300,7 @@ impl Controls {
         place(self.buttons[0], width - px(60), 14, px(24), 28);
         place(self.source, width - px(92), 14, px(24), 28);
         place(self.quick, width - px(128), 14, px(28), 28);
+        place(self.mixer, width - px(240), 297, px(200), 34);
         for (handle, view) in [
             (self.time, crate::panel::View::Time),
             (self.copies, crate::panel::View::Copies),
@@ -307,7 +315,7 @@ impl Controls {
         place(self.buttons[2], width / 2 - px(20), 301, px(40), 40);
         place(self.buttons[3], width / 2 + px(44), 305, px(32), 32);
         place(self.seek, px(75), 274, width - px(150), 20);
-        place(self.volume_label, width - px(200), 310, px(58), 22);
+        place(self.volume_label, width - px(216), 308, px(72), 26);
         place(self.volume, width - px(140), 306, px(78), 30);
         place(self.scratch, px(226), 72, width - px(266), 180);
         if width < px(560) || height < px(348) {
@@ -351,6 +359,10 @@ impl Controls {
         visibility(self.copies, expanded && fit);
         visibility(self.notices, expanded && fit);
         visibility(self.system, expanded && fit);
+        self.mixer_fit.set(expanded && fit);
+        if !expanded || !fit {
+            visibility(self.mixer, false);
+        }
         if !expanded || !fit {
             visibility(self.activity, false);
         }
@@ -545,6 +557,8 @@ impl Controls {
             || self.copies == hwnd
             || self.notices == hwnd
             || self.system == hwnd
+            || self.mixer == hwnd
+            || self.volume_label == hwnd
     }
 
     pub fn sync_activity(&mut self, caption: Option<&str>, fit: bool) {
@@ -561,7 +575,7 @@ impl Controls {
         visibility(self.activity, show);
     }
 
-    pub(crate) fn handles(&self) -> [HWND; 15] {
+    pub(crate) fn handles(&self) -> [HWND; 16] {
         let [collapse, previous, play, next] = self.buttons;
         [
             collapse,
@@ -579,6 +593,7 @@ impl Controls {
             self.copies,
             self.notices,
             self.system,
+            self.mixer,
         ]
     }
 
@@ -597,13 +612,45 @@ impl Controls {
     }
 
     pub fn select_view(&self, view: crate::panel::View) {
+        visibility(self.mixer, false);
         for (handle, panel, label) in [
             (self.time, crate::panel::View::Time, "Tiempo"),
             (self.copies, crate::panel::View::Copies, "Copias"),
-            (self.notices, crate::panel::View::Notices, "Avisos"),
+            (self.notices, crate::panel::View::Notices, "Notificaciones"),
             (self.system, crate::panel::View::System, "Equipo"),
         ] {
             select_tab(handle, view == panel, label);
+        }
+    }
+
+    pub fn set_dock(&self, dock: dynamicbar_native_preview::dock::Dock) {
+        let hwnd = self.buttons[0];
+        unsafe {
+            if GetPropW(hwnd, w!("Nunvi.Dock")).0 as usize == dock.code() as usize {
+                return;
+            }
+            if dock.code() == 0 {
+                let _ = RemovePropW(hwnd, w!("Nunvi.Dock"));
+            } else {
+                let _ = SetPropW(
+                    hwnd,
+                    w!("Nunvi.Dock"),
+                    Some(windows::Win32::Foundation::HANDLE(
+                        dock.code() as usize as *mut _
+                    )),
+                );
+            }
+            set_caption(
+                hwnd,
+                match dock {
+                    dynamicbar_native_preview::dock::Dock::Top => w!("Replegar hacia arriba"),
+                    dynamicbar_native_preview::dock::Dock::Left => {
+                        w!("Replegar hacia la izquierda")
+                    }
+                    dynamicbar_native_preview::dock::Dock::Right => w!("Replegar hacia la derecha"),
+                },
+            );
+            let _ = InvalidateRect(Some(hwnd), None, false);
         }
     }
 }
@@ -1424,7 +1471,11 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                 NEXT => crate::draw::ControlKind::Next,
                 SOURCE_SELECT => crate::draw::ControlKind::Menu,
                 QUICK_CONTROLS => crate::draw::ControlKind::Surface,
-                COLLAPSE => crate::draw::ControlKind::Chevron,
+                COLLAPSE => match GetPropW(item.hwndItem, w!("Nunvi.Dock")).0 as usize {
+                    1 => crate::draw::ControlKind::ChevronLeft,
+                    2 => crate::draw::ControlKind::ChevronRight,
+                    _ => crate::draw::ControlKind::Chevron,
+                },
                 crate::shelf_ui::SEARCH => crate::draw::ControlKind::Search,
                 crate::shelf_ui::SECTION => crate::draw::ControlKind::Music,
                 crate::shelf_ui::SECTION_SHELF => crate::draw::ControlKind::Tray,
@@ -1432,6 +1483,7 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
             }
         };
         let quiet = matches!(item.CtlID, PREVIOUS | NEXT | SOURCE_SELECT | COLLAPSE)
+            || item.CtlID == VOLUME_MIXER
             || item.CtlID == QUICK_CONTROLS
             || item.CtlID == crate::shelf_ui::SEARCH
             || item.CtlID == crate::shelf_ui::REMIND
@@ -1578,6 +1630,8 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
             | OPEN_COPIES
             | OPEN_NOTICES
             | OPEN_SYSTEM
+            | OPEN_MIXER
+            | VOLUME_MIXER
             | 1100..=1120
             | QUICK_CONTROLS
             | crate::shelf_ui::SECTION_SHELF
@@ -1589,7 +1643,7 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                         crate::panel::View::Time => "Tiempo",
                         crate::panel::View::Copies => "Copias",
                         crate::panel::View::Shelf => "Bandeja",
-                        crate::panel::View::Notices => "Avisos",
+                        crate::panel::View::Notices => "Notificaciones",
                         crate::panel::View::System => "Equipo",
                     };
                     let text: Vec<_> = caption.encode_utf16().collect();
@@ -1640,35 +1694,21 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                 }
             }
             COLLAPSE if !smooth => {
-                let _ = Polygon(
-                    dc,
-                    &[
+                let points: Vec<_> = [(-6, 2), (0, -4), (6, 2), (4, 3), (0, -1), (-4, 3)]
+                    .into_iter()
+                    .map(|(x, y)| {
+                        let (x, y) = match GetPropW(item.hwndItem, w!("Nunvi.Dock")).0 as usize {
+                            1 => (y, -x),
+                            2 => (-y, x),
+                            _ => (x, y),
+                        };
                         POINT {
-                            x: cx - p(6),
-                            y: cy + p(2),
-                        },
-                        POINT {
-                            x: cx,
-                            y: cy - p(4),
-                        },
-                        POINT {
-                            x: cx + p(6),
-                            y: cy + p(2),
-                        },
-                        POINT {
-                            x: cx + p(4),
-                            y: cy + p(3),
-                        },
-                        POINT {
-                            x: cx,
-                            y: cy - p(1),
-                        },
-                        POINT {
-                            x: cx - p(4),
-                            y: cy + p(3),
-                        },
-                    ],
-                );
+                            x: cx + p(x),
+                            y: cy + p(y),
+                        }
+                    })
+                    .collect();
+                let _ = Polygon(dc, &points);
             }
             PLAY | PREVIOUS | NEXT if smooth => {}
             PLAY if playing => {
@@ -1727,6 +1767,10 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
 }
 
 pub fn draw_slider(item: &NMCUSTOMDRAW) -> LRESULT {
+    draw_slider_on(item, None)
+}
+
+pub fn draw_slider_on(item: &NMCUSTOMDRAW, background: Option<u32>) -> LRESULT {
     if item.dwDrawStage != CDDS_PREPAINT {
         return LRESULT(CDRF_DODEFAULT as isize);
     }
@@ -1756,7 +1800,12 @@ pub fn draw_slider(item: &NMCUSTOMDRAW) -> LRESULT {
         let x = (thumb.left + thumb.right) / 2;
         let enabled = IsWindowEnabled(handle).as_bool();
         let saved = SaveDC(dc);
-        paint_backdrop(handle, dc, &client);
+        if let Some(background) = background {
+            SetDCBrushColor(dc, rgb(background));
+            FillRect(dc, &client, HBRUSH(GetStockObject(DC_BRUSH).0));
+        } else {
+            paint_backdrop(handle, dc, &client);
+        }
         let _ = SelectObject(dc, GetStockObject(DC_BRUSH));
         let _ = SelectObject(dc, GetStockObject(NULL_PEN));
         let half = scale(2, dpi);

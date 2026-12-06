@@ -2,7 +2,7 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Beta **0.4.0** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias opcionales y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior.
+Código **0.4.4** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias opcionales y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; el canal privado sigue en 0.4.0 hasta una publicación posterior.
 
 **Avisos de otras apps:** Activar recepción consulta o solicita permiso de Windows desde la UI. El EXE permite intentar la recepción sin identidad de paquete, como el puente de Electron; si no hay suscripción a eventos utiliza consulta cada tres segundos, solo mientras está activado. Windows puede denegar el acceso o no admitirlo en ese equipo; la recepción real sigue pendiente de prueba manual. No se leen avisos en la demo ni al abrir la sección sin activar. El historial anterior se ignora y el contenido está oculto inicialmente.
 
@@ -10,9 +10,27 @@ Incluye distribución lateral de Música, confirmaciones de copia centradas, met
 
 ## Letras
 
+Corrección local **0.4.3**: el reloj en reposo usa anchos S/M/L de 156/176/196 DIPs, con grupo icono/hora centrado, separación de 12 DIPs y campo de hora de 64 DIPs a 22 DIPs en los tres tamaños. El ancho con música y el panel abierto se conservan. Los ZIP 0.4.1 y 0.4.2 mantienen sus bytes originales.
+
 La vista abierta muestra anterior, actual y siguiente; la barra cerrada conserva solo la actual. El realce es tenue, la transición dura 180 ms y se omite con movimiento reducido. Sin letra sincronizada se muestra título y artista.
 
+## Mezclador de aplicaciones
+
+La beta de prueba 0.4.1 añade un mezclador en **Equipo → Mezclador de volumen**, en el botón **Volumen** de Música y en **Ajustes → Controles**. No forma parte de la beta 0.4.0 del canal privado.
+
+Permite cambiar volumen general, ajustar y silenciar cada aplicación con sesión de audio en la salida predeterminada de Windows. Las sesiones de una misma aplicación se agrupan: si tienen niveles distintos se muestra el mayor; mover el control iguala esas sesiones y silenciar conserva sus niveles. Los navegadores pueden compartir audio entre pestañas. La lista se desplaza con rueda, barra o teclado.
+
+Los cambios externos se reflejan por eventos de Core Audio; el trabajador y sus suscripciones se cierran al salir del panel. Los controles conservan sus destinos durante el arrastre y descartan órdenes de una salida o sesión sustituida. Queda pendiente la prueba manual con varias aplicaciones y cambios de auriculares/altavoces. No añade dependencias.
+
 ## Compilar y comprobar
+
+La 0.4.2 añade dos funciones aprobadas y un aviso de novedades:
+
+- **Inicio con Windows en el instalador.** Activado inicialmente en una primera instalación; se puede desmarcar. Reinstalar conserva la elección y no revierte una desactivación de Windows. Ajustes → Inicio con Windows mantiene el control existente.
+- **Adaptación lateral.** Arrastrar con botón derecho junto al borde izquierdo/derecho adapta contorno, barra cerrada y apertura hacia el interior. Retirarla del borde recupera el modo libre; Esc cancela. Ajustes → Posición también ofrece bordes explícitos. Se recuerda por monitor, respetando posiciones antiguas.
+- **Novedades automáticas.** Solo en la app instalada y con clave de beta guardada: consulta del anuncio al minuto de iniciar y cada seis horas. Una versión nueva muestra un aviso breve y un indicador en Ajustes. Clic en el aviso o Revisar actualización abre el actualizador. No descarga el ejecutable ni instala automáticamente; la demo y las ejecuciones directas no hacen la consulta periódica. Concentración evita el aviso emergente, conservando el indicador.
+
+Estas rutas tienen pruebas sintéticas y de composición oculta; instalación/inicio de sesión, arrastre entre monitores físicos y consulta al canal con clave real requieren el recorrido manual.
 
 Necesitas Windows x64, Rust con el destino x86_64-pc-windows-msvc y las herramientas C++ de Visual Studio Build Tools/SDK de Windows. El proyecto usa CRT estático mediante .cargo/config.toml.
 
@@ -32,3 +50,5 @@ Lee [privacidad](PRIVACY.md), [desinstalación](UNINSTALL.md) y [Code signing po
 GitHub Actions comprueba el código y genera un artefacto **sin firma** a partir de este repositorio. No publica versiones en el canal privado, solicita firmas ni utiliza claves de beta. La firma gratuita de SignPath aún no está concedida; consulta [Code signing policy](SIGNING.md).
 
 El código de este repositorio corresponde a la versión Rust. La app anterior de Electron y la evidencia local de desarrollo quedan fuera de esta publicación.
+
+Bloque local **0.4.4**: cambio de tamaño compacto con resorte amortiguado; glow tenue también en reposo; letras de tres líneas con actual más grande y transición de 220 ms. El mezclador se abre desde Volumen dentro de Música, con iconos transparentes uniformes. Copias y Notificaciones tienen más espacio sobre la búsqueda; el nombre visible reemplaza Avisos. Los ZIP anteriores y el canal privado se conservan.
