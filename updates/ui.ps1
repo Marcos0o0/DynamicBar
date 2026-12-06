@@ -117,6 +117,18 @@ function Save-Key([string]$key) {
         else { [IO.File]::Move($next, $saved) }
     } finally { [Array]::Clear($bytes, 0, $bytes.Length) }
 }
+function Remove-UpdateDownload([string]$path) {
+    # Antivirus or Windows may still hold the verified temporary EXE after installation.
+    if (!$path) {return}
+    try {if ([IO.File]::Exists($path)) {[IO.File]::Delete($path)}} catch {}
+}
+function Complete-UpdateAction([string]$path) {
+    try {Remove-UpdateDownload $path}
+    finally {
+        Set-Busy $false
+        if ($script:installed) {$check.Enabled=$false;$action.Enabled=$false}
+    }
+}
 function Validate-App([string]$path, [string]$expectedVersion = '') {
     $diagnostic = New-AppDiagnostic $path
     try {
@@ -396,9 +408,7 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
             }
         } catch { $status.Text = $_.Exception.Message }
         finally {
-            if ($download -and [IO.File]::Exists($download)) { [IO.File]::Delete($download) }
-            Set-Busy $false
-            if ($script:installed) { $check.Enabled = $false; $action.Enabled = $false }
+            Complete-UpdateAction $download
         }
     })
     $close.Add_Click({ if ($script:busy) { $script:cancelled = $true } else { $form.Close() } })
@@ -410,6 +420,7 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
 } catch {
     [void][Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Nunvi', 'OK', 'Error')
 } finally {
+    Remove-UpdateDownload $download
     if ($client) { $client.Dispose() }
     if ($lock) { $lock.Dispose() }
     # Only our embedded scripts, in the unique helper directory created by Rust.
