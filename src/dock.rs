@@ -49,8 +49,16 @@ impl Dock {
         let compact = match self {
             Self::Top => (size.width(occupied) as f32, 40.0),
             Self::Left | Self::Right => (
-                if occupied { 96.0 } else { 64.0 },
-                size.width(occupied).max(112) as f32,
+                if occupied { 128.0 } else { 64.0 },
+                if occupied {
+                    match size {
+                        CompactSize::Small => 200.0,
+                        CompactSize::Medium => 216.0,
+                        CompactSize::Large => 232.0,
+                    }
+                } else {
+                    size.width(false).max(112) as f32
+                },
             ),
         };
         (

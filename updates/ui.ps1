@@ -318,7 +318,7 @@ public static class NativeUpdateExit {
         $policy.Text=@'
 PRIVACIDAD DE NUNVI
 
-La app guarda Bandeja, recordatorios y ajustes en este equipo. Copias y Avisos requieren activacion expresa y mantienen un historial de sesion; ese contenido no se envia a Nunvi ni a LRCLIB.
+La app guarda Bandeja, recordatorios y ajustes en este equipo. Copias captura automaticamente durante la sesion y Notificaciones recibe con permiso de Windows. Puedes desactivarlas en Ajustes > Copias y notificaciones; ese contenido no se envia a Nunvi ni a LRCLIB.
 
 Si permites las letras, LRCLIB recibe titulo, artista y duracion de la cancion para buscarlas. Tambien recibe la IP y los datos normales de HTTPS, con nombre/version de la app y URL de contacto. No necesita tu cuenta de musica. Desmarca la opcion inferior para evitar estas consultas; puedes cambiarla despues en Ajustes. Una consulta ya enviada puede terminar al desactivar.
 

@@ -130,7 +130,7 @@ impl Controls {
             controls.system = button(w!("Equipo"), OPEN_SYSTEM)?;
             controls.mixer = button(w!("Mezclador de volumen…"), OPEN_MIXER)?;
             controls.activity = button(w!("En curso"), ACTIVITY)?;
-            controls.volume_label = button(w!("Volumen"), VOLUME_MIXER)?;
+            controls.volume_label = button(w!("Mezclador"), VOLUME_MIXER)?;
             controls.volume = control(
                 TRACKBAR_CLASSW,
                 w!("Volumen del PC"),
@@ -366,14 +366,7 @@ impl Controls {
         if !expanded || !fit {
             visibility(self.activity, false);
         }
-        set_caption(
-            self.volume_label,
-            if snapshot.muted == Some(true) {
-                w!("Silencio")
-            } else {
-                w!("Volumen")
-            },
-        );
+        set_caption(self.volume_label, w!("Mezclador"));
         visibility(
             previous,
             full && fit && snapshot_track.is_some_and(|track| track.can_previous),
@@ -399,10 +392,14 @@ impl Controls {
                 false,
                 false,
             );
-            view.update(
-                lyric.unwrap_or_else(|| crate::lyric_view::Content::single(fallback)),
-                full && fit && !seeking && !REDUCED_MOTION.get() && !CAPTURE_ONLY.get(),
-            );
+            if full && fit {
+                view.update(
+                    lyric.unwrap_or_else(|| crate::lyric_view::Content::single(fallback)),
+                    full && fit && !seeking && !REDUCED_MOTION.get() && !CAPTURE_ONLY.get(),
+                );
+            } else {
+                view.stop();
+            }
         }
         if full && fit {
             unsafe {

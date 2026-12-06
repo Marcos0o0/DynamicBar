@@ -283,10 +283,28 @@ impl State {
             right: width - px(4),
             bottom: px(bottom).min(height),
         };
+        let (fitting, current_height) =
+            crate::draw::active_lyric_size(area(43, 137), &self.text.current, px(25));
+        let top = (px(90) - current_height / 2).max(px(43));
+        let current_area = RECT {
+            top,
+            bottom: top + current_height,
+            ..area(43, 137)
+        };
+        let previous_area = RECT {
+            top: top - px(28),
+            bottom: top - px(6),
+            ..area(16, 38)
+        };
+        let next_area = RECT {
+            top: top + current_height + px(6),
+            bottom: top + current_height + px(28),
+            ..area(148, 170)
+        };
         self.glow = None;
         if self.text.active {
             let glyphs = clear(width, height)?;
-            if !paint_active_lyric_text(glyphs.dc, area(43, 137), &self.text.current, px(25), INK) {
+            if !paint_active_lyric_text(glyphs.dc, current_area, &self.text.current, fitting, INK) {
                 return Err(windows::core::Error::from_thread());
             }
             self.glow = Some(soft_glow(&glyphs, px(4).max(1))?);
@@ -302,7 +320,7 @@ impl State {
         }
         paint_text(
             image.dc,
-            area(16, 38),
+            previous_area,
             &self.text.previous,
             px(13),
             0x858894,
@@ -310,7 +328,7 @@ impl State {
         );
         paint_text(
             image.dc,
-            area(148, 170),
+            next_area,
             &self.text.next,
             px(13),
             0x858894,
@@ -443,12 +461,22 @@ unsafe extern "system" fn procedure(
             }
             return LRESULT(0);
         }
+        if msg == WM_SETFOCUS {
+            let result = DefSubclassProc(hwnd, msg, w, l);
+            let _ = HideCaret(Some(hwnd));
+            return result;
+        }
+        if msg == WM_SETCURSOR {
+            let _ = SetCursor(LoadCursorW(None, IDC_ARROW).ok());
+            return LRESULT(1);
+        }
         if msg == WM_COPY {
             SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
         }
         if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
             SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+            let _ = HideCaret(Some(hwnd));
             return LRESULT(0);
         }
         DefSubclassProc(hwnd, msg, w, l)

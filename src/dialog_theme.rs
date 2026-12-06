@@ -242,6 +242,12 @@ unsafe extern "system" fn search_keys(
             if msg == WM_GETDLGCODE && action.is_some() {
                 return LRESULT(DefSubclassProc(hwnd, msg, w, l).0 | DLGC_WANTMESSAGE as isize);
             }
+            if msg == WM_GETDLGCODE && matches!(w.0, 9 | 13 | 27) {
+                return LRESULT(
+                    DefSubclassProc(hwnd, msg, w, l).0
+                        & !((DLGC_WANTMESSAGE | DLGC_WANTTAB) as isize),
+                );
+            }
             if msg == WM_KEYDOWN {
                 match action {
                     Some(SearchAction::Focus) => {
@@ -665,9 +671,21 @@ unsafe fn field_geometry(hwnd: HWND) {
         );
         if GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & ES_MULTILINE as u32 != 0 {
             rect.left = p(8);
-            rect.top = p(6);
+            let search = matches!(GetDlgCtrlID(hwnd), 950 | 1112);
+            let mut metrics = TEXTMETRICW::default();
+            let dc = GetDC(Some(hwnd));
+            let font = SendMessageW(hwnd, WM_GETFONT, None, None);
+            let previous = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
+            let _ = GetTextMetricsW(dc, &mut metrics);
+            SelectObject(dc, previous);
+            let _ = ReleaseDC(Some(hwnd), dc);
+            rect.top = if search {
+                ((rect.bottom - metrics.tmHeight) / 2).max(0)
+            } else {
+                p(6)
+            };
             rect.right -= p(8);
-            rect.bottom -= p(6);
+            rect.bottom -= if search { rect.top } else { p(6) };
             SendMessageW(
                 hwnd,
                 EM_SETRECT,
@@ -689,12 +707,41 @@ unsafe fn border(hwnd: HWND, dc: HDC) {
             rgb(if GetFocus() == hwnd {
                 0xc0ccdf
             } else {
-                0x676b77
+                if matches!(GetDlgCtrlID(hwnd), 950 | 1112) {
+                    0x3d3f48
+                } else {
+                    0x676b77
+                }
             }),
         );
         let radius = crate::controls::scale(16, GetDpiForWindow(hwnd).max(96));
         let _ = RoundRect(dc, 0, 0, rect.right, rect.bottom, radius, radius);
         let _ = RestoreDC(dc, saved);
+    }
+}
+unsafe fn search_hint(hwnd: HWND, dc: HDC) {
+    unsafe {
+        let id = GetDlgCtrlID(hwnd);
+        if !matches!(id, 950 | 1112) || GetWindowTextLengthW(hwnd) > 0 {
+            return;
+        }
+        let mut rect = RECT::default();
+        let _ = GetClientRect(hwnd, &mut rect);
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        rect.left = crate::controls::scale(8, dpi);
+        rect.right -= crate::controls::scale(8, dpi);
+        crate::draw::paint_text(
+            dc,
+            rect,
+            if id == 950 {
+                "Buscar en tus copias…"
+            } else {
+                "Buscar por aplicación"
+            },
+            crate::controls::scale(14, dpi),
+            0x9699a4,
+            false,
+        );
     }
 }
 unsafe extern "system" fn field(
@@ -706,17 +753,104 @@ unsafe extern "system" fn field(
     _: usize,
 ) -> LRESULT {
     unsafe {
-        let result = DefSubclassProc(hwnd, msg, w, l);
+        if msg == WM_CHAR && matches!(GetDlgCtrlID(hwnd), 950 | 1112) && matches!(w.0, 10 | 13) {
+            return LRESULT(0);
+        }
+        let search = matches!(GetDlgCtrlID(hwnd), 950 | 1112);
+        if search && msg == WM_PRINTCLIENT {
+            let mut bounds = RECT::default();
+            let _ = GetClientRect(hwnd, &mut bounds);
+            crate::draw::paint_control(
+                HDC(w.0 as *mut _),
+                bounds,
+                crate::draw::ControlStyle {
+                    kind: crate::draw::ControlKind::Surface,
+                    fill: Some(FIELD),
+                    ink: INK,
+                    focused: false,
+                    playing: false,
+                },
+            );
+        }
+        let normalized = if search && matches!(msg, WM_SETTEXT | EM_REPLACESEL) && l.0 != 0 {
+            PCWSTR(l.0 as *const u16)
+                .to_string()
+                .ok()
+                .filter(|s| s.contains(['\r', '\n']))
+                .map(|s| {
+                    s.replace("\r\n", " ")
+                        .replace(['\r', '\n'], " ")
+                        .encode_utf16()
+                        .chain(Some(0))
+                        .collect::<Vec<_>>()
+                })
+        } else {
+            None
+        };
+        let input = normalized
+            .as_ref()
+            .map_or(l, |v| LPARAM(v.as_ptr() as isize));
+        let result = DefSubclassProc(hwnd, msg, w, input);
+        if search && msg == WM_PASTE {
+            let mut value = [0u16; 201];
+            let length = GetWindowTextW(hwnd, &mut value).max(0) as usize;
+            let text = String::from_utf16_lossy(&value[..length]);
+            if text.contains(['\r', '\n']) {
+                let mut caret = 0u32;
+                SendMessageW(
+                    hwnd,
+                    EM_GETSEL,
+                    None,
+                    Some(LPARAM(&mut caret as *mut u32 as isize)),
+                );
+                let caret = String::from_utf16_lossy(&value[..(caret as usize).min(length)])
+                    .replace("\r\n", " ")
+                    .replace(['\r', '\n'], " ")
+                    .encode_utf16()
+                    .count();
+                let text: Vec<_> = text
+                    .replace("\r\n", " ")
+                    .replace(['\r', '\n'], " ")
+                    .encode_utf16()
+                    .chain(Some(0))
+                    .collect();
+                SendMessageW(hwnd, WM_SETTEXT, None, Some(LPARAM(text.as_ptr() as isize)));
+                SendMessageW(
+                    hwnd,
+                    EM_SETSEL,
+                    Some(WPARAM(caret)),
+                    Some(LPARAM(caret as isize)),
+                );
+            }
+        }
+
         match msg {
-            WM_SIZE => field_geometry(hwnd),
+            WM_SETTEXT if matches!(GetDlgCtrlID(hwnd), 950 | 1112) => {
+                // Multiline Edit omits EN_CHANGE for WM_SETTEXT; searches still need to refresh.
+                if let Ok(parent) = GetParent(hwnd) {
+                    SendMessageW(
+                        parent,
+                        WM_COMMAND,
+                        Some(WPARAM(
+                            GetDlgCtrlID(hwnd) as usize | ((EN_CHANGE as usize) << 16),
+                        )),
+                        Some(LPARAM(hwnd.0 as isize)),
+                    );
+                }
+            }
+            WM_SIZE | WM_SETFONT => field_geometry(hwnd),
             WM_PAINT => {
                 let dc = GetDC(Some(hwnd));
                 if !dc.is_invalid() {
+                    search_hint(hwnd, dc);
                     border(hwnd, dc);
                     ReleaseDC(Some(hwnd), dc);
                 }
             }
-            WM_PRINTCLIENT => border(hwnd, HDC(w.0 as *mut _)),
+            WM_PRINTCLIENT => {
+                search_hint(hwnd, HDC(w.0 as *mut _));
+                border(hwnd, HDC(w.0 as *mut _));
+            }
             WM_SETFOCUS | WM_KILLFOCUS => {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }

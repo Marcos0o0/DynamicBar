@@ -305,8 +305,8 @@ pub fn paint_lyric_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32) ->
     paint_text_layout(dc, area, text, size, ink, (false, true, false))
 }
 
-pub fn paint_active_lyric_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32) -> bool {
-    let fitting = (|| -> Result<i32> {
+pub fn active_lyric_size(area: RECT, text: &str, size: i32) -> (i32, i32) {
+    (|| -> Result<(i32, i32)> {
         unsafe {
             let writer: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let letters: Vec<_> = text.encode_utf16().collect();
@@ -328,14 +328,17 @@ pub fn paint_active_lyric_text(dc: HDC, area: RECT, text: &str, size: i32, ink: 
                 let mut metrics = DWRITE_TEXT_METRICS::default();
                 layout.GetMetrics(&mut metrics)?;
                 if metrics.height <= (area.bottom - area.top) as f32 && metrics.lineCount <= 3 {
-                    return Ok(candidate);
+                    return Ok((candidate, metrics.height.ceil() as i32));
                 }
             }
-            Ok(minimum)
+            Ok((minimum, area.bottom - area.top))
         }
     })()
-    .unwrap_or(size);
-    paint_text_layout(dc, area, text, fitting, ink, (false, true, true))
+    .unwrap_or((size, area.bottom - area.top))
+}
+
+pub fn paint_active_lyric_text(dc: HDC, area: RECT, text: &str, size: i32, ink: u32) -> bool {
+    paint_text_layout(dc, area, text, size, ink, (false, true, true))
 }
 
 fn paint_text_layout(
@@ -561,7 +564,24 @@ pub fn paint_control_alpha(dc: HDC, area: RECT, style: ControlStyle, opacity: u8
     })
 }
 
+struct SideLyric {
+    text: String,
+    width: f32,
+    height: f32,
+    layout: IDWriteTextLayout,
+}
+struct CompactLine {
+    generation: u64,
+    text: String,
+    width: f32,
+    layout: IDWriteTextLayout,
+    overflow: f32,
+    started: std::time::Instant,
+}
 pub struct Renderer {
+    side_lyric: std::cell::RefCell<Option<SideLyric>>,
+    compact_motion: bool,
+    compact_line: std::cell::RefCell<Option<CompactLine>>,
     mixer: bool,
     dock: Dock,
     update_available: Option<String>,
@@ -639,6 +659,93 @@ impl Renderer {
     }
     pub fn set_dock(&mut self, dock: Dock) {
         self.dock = dock;
+    }
+    pub fn reset_compact_scroll(&self) {
+        self.compact_line.borrow_mut().take();
+    }
+    pub fn set_compact_motion(&mut self, enabled: bool) {
+        self.compact_motion = enabled;
+        if !enabled {
+            self.compact_line.borrow_mut().take();
+        }
+    }
+    pub fn compact_scroll_active(&self) -> bool {
+        self.compact_motion
+            && self.compact_line.borrow().as_ref().is_some_and(|line| {
+                line.overflow > 0.0
+                    && dynamicbar_native_preview::lyric_motion::compact_offset(
+                        line.started.elapsed().as_secs_f32(),
+                        line.overflow,
+                    ) < line.overflow
+            })
+    }
+    fn compact_lyric(&self, generation: u64, text: &str, area: D2D_RECT_F) {
+        if !self.compact_motion {
+            self.text(text, area, &self.label, INK);
+            return;
+        }
+        let width = area.right - area.left;
+        let mut cache = self.compact_line.borrow_mut();
+        if !cache.as_ref().is_some_and(|line| {
+            line.generation == generation && line.text == text && line.width == width
+        }) {
+            let value: Vec<_> = text.encode_utf16().collect();
+            let prepared = (|| -> Result<CompactLine> {
+                unsafe {
+                    let layout = self.writer.CreateTextLayout(
+                        &value,
+                        &self.label,
+                        16384.0,
+                        area.bottom - area.top,
+                    )?;
+                    layout.SetTrimming(
+                        &DWRITE_TRIMMING {
+                            granularity: DWRITE_TRIMMING_GRANULARITY_NONE,
+                            ..Default::default()
+                        },
+                        None,
+                    )?;
+                    let mut metrics = DWRITE_TEXT_METRICS::default();
+                    layout.GetMetrics(&mut metrics)?;
+                    Ok(CompactLine {
+                        generation,
+                        text: text.into(),
+                        width,
+                        layout,
+                        overflow: (metrics.width - width).max(0.0),
+                        started: std::time::Instant::now(),
+                    })
+                }
+            })();
+            *cache = prepared.ok();
+        }
+        let Some(line) = cache.as_ref() else {
+            self.text(text, area, &self.label, INK);
+            return;
+        };
+        if line.overflow <= 0.0 {
+            self.text(text, area, &self.label, INK);
+            return;
+        }
+        let offset = dynamicbar_native_preview::lyric_motion::compact_offset(
+            line.started.elapsed().as_secs_f32(),
+            line.overflow,
+        );
+        self.brush(INK, 1.0);
+        unsafe {
+            self.canvas
+                .PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            self.canvas.DrawTextLayout(
+                windows_numerics::Vector2 {
+                    X: area.left - offset,
+                    Y: area.top,
+                },
+                &line.layout,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
+            self.canvas.PopAxisAlignedClip();
+        }
     }
     pub fn set_glow_phase(&mut self, phase: f32) {
         self.glow_phase = phase;
@@ -721,6 +828,9 @@ impl Renderer {
                 &face_stops,
             )?;
             Ok(Self {
+                side_lyric: Default::default(),
+                compact_motion: false,
+                compact_line: Default::default(),
                 mixer: false,
                 dock: Dock::Top,
                 update_available: None,
@@ -1241,42 +1351,65 @@ impl Renderer {
             return;
         }
         if let Some(track) = &frame.data.track {
-            self.art(center - 24.0, 25.0, 48.0, frame.demo);
-            self.text(
-                frame.lyric_line.unwrap_or(&track.title),
-                rect(left, 88.0, right, 112.0),
-                &self.centered_label,
-                INK,
-            );
-            if frame.lyric_line.is_none() {
+            self.art(center - 24.0, 16.0, 48.0, frame.demo);
+            if let Some(line) = frame.lyric_line {
+                let mut cache = self.side_lyric.borrow_mut();
+                let content_height = (height - 118.0).max(50.0);
+                if !cache.as_ref().is_some_and(|c| {
+                    c.text == line && c.width == right - left && c.height == content_height
+                }) {
+                    let layout = (|| -> Result<IDWriteTextLayout> {
+                        unsafe {
+                            let font = format(&self.writer, 14.0, DWRITE_FONT_WEIGHT_MEDIUM)?;
+                            font.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                            font.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                            let text: Vec<_> = line.encode_utf16().collect();
+                            self.writer.CreateTextLayout(
+                                &text,
+                                &font,
+                                right - left,
+                                (height - 118.0).max(50.0),
+                            )
+                        }
+                    })();
+                    *cache = layout.ok().map(|layout| SideLyric {
+                        text: line.into(),
+                        width: right - left,
+                        height: content_height,
+                        layout,
+                    });
+                }
+                if let Some(cached) = cache.as_ref() {
+                    self.brush(INK, 1.0);
+                    unsafe {
+                        self.canvas.DrawTextLayout(
+                            windows_numerics::Vector2 { X: left, Y: 72.0 },
+                            &cached.layout,
+                            &self.brush,
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        );
+                    }
+                }
+            } else {
+                self.text(
+                    &track.title,
+                    rect(left, 72.0, right, 106.0),
+                    &self.centered_label,
+                    INK,
+                );
                 self.text(
                     &track.artist,
-                    rect(left, 113.0, right, 135.0),
+                    rect(left, 108.0, right, 128.0),
                     &self.centered_small,
                     MUTED,
                 );
             }
             if frame.concentration {
-                self.moon(center, height - 63.0);
+                self.moon(center, height - 39.0);
             } else {
-                self.play_state(center, height - 63.0, track.playing);
+                self.play_state(center, height - 39.0, track.playing);
             }
-            if let Some(label) = frame.countdown_label {
-                self.text(
-                    label,
-                    rect(left, height - 51.0, right, height - 29.0),
-                    &self.centered_small,
-                    0xf5bc70,
-                );
-            } else {
-                self.text(
-                    if track.playing { "Sonando" } else { "En pausa" },
-                    rect(left, height - 51.0, right, height - 29.0),
-                    &self.centered_small,
-                    MUTED,
-                );
-            }
-            self.progress(track, 18.0, height - 22.0, width - 18.0);
+            self.progress(track, 18.0, height - 17.0, width - 18.0);
         } else {
             if frame.concentration {
                 self.moon(center, 32.0);
@@ -1294,6 +1427,9 @@ impl Renderer {
     }
 
     fn compact(&self, frame: &Frame<'_>, width: f32, height: f32) {
+        if frame.lyric_line.is_none() {
+            self.compact_line.borrow_mut().take();
+        }
         if self.dock != Dock::Top {
             self.compact_side(frame, width, height);
             return;
@@ -1440,7 +1576,7 @@ impl Renderer {
             self.art(27.0, 7.0, 26.0, frame.demo);
             let right = width - 64.0;
             if let Some(line) = frame.lyric_line {
-                self.text(line, rect(63.0, 4.0, right, 35.0), &self.label, INK);
+                self.compact_lyric(track.generation, line, rect(63.0, 4.0, right, 35.0));
             } else {
                 self.text(&track.title, rect(63.0, 3.0, right, 21.0), &self.label, INK);
                 self.text(

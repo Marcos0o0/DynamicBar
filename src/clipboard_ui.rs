@@ -263,7 +263,7 @@ fn selection(hwnd: HWND, context: &Context) {
                     } else if h.enabled {
                         "Esperando tu primera copia. Copia texto, un enlace o una imagen para verla aquí."
                     } else {
-                        "La captura está pausada. Activa la captura y copia texto, enlaces o imágenes."
+                        "Captura desactivada en Ajustes → Copias y notificaciones."
                     }
                 } else {
                     "Sin coincidencias. Cambia la búsqueda o ve a Más y elige Filtrar copias. Esc limpia solo la búsqueda."
@@ -314,7 +314,6 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
         GetClientRect(hwnd, &mut bounds)?;
         let (width, height) = (bounds.right, bounds.bottom);
         let empty = context.ids.is_empty();
-        let enabled = HISTORY.with(|h| h.borrow().enabled);
         let left = (width - s(16)) * 42 / 100;
         let right = left + s(16);
         for id in [FILTER, PIN, REMOVE, SAVE, UNDO, CLEANUP, 968, IDCANCEL.0] {
@@ -324,7 +323,7 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
             (960, empty),
             (LIST, !empty),
             (COPY, !empty),
-            (TOGGLE, empty && !enabled && !context.demo),
+            (TOGGLE, false),
         ] {
             crate::controls::visibility(GetDlgItem(Some(hwnd), id)?, show);
         }
@@ -383,7 +382,7 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
         }
         crate::controls::visibility(
             GetDlgItem(Some(hwnd), STATUS)?,
-            !empty || enabled || context.demo,
+            !empty || capture_enabled() || context.demo,
         );
         let content = GetDlgItem(Some(hwnd), CONTENT)?;
         let style = GetWindowLongPtrW(content, GWL_STYLE) as u32;
@@ -527,7 +526,7 @@ fn refresh(hwnd: HWND, context: &mut Context) {
 
 fn choose_more(hwnd: HWND, context: &Context) -> Option<i32> {
     let entry = selected_entry(hwnd, context);
-    let (enabled, undo, any) = HISTORY.with(|h| {
+    let (_enabled, undo, any) = HISTORY.with(|h| {
         let h = h.borrow();
         (h.enabled, h.can_undo_remove(), !h.entries.is_empty())
     });
@@ -557,15 +556,6 @@ fn choose_more(hwnd: HWND, context: &Context) -> Option<i32> {
             (REMOVE, "Retirar copia", entry.is_some()),
             (UNDO, "Deshacer retirada", undo),
             (FILTER, "Filtrar copias…", true),
-            (
-                TOGGLE,
-                if enabled {
-                    "Pausar captura"
-                } else {
-                    "Activar captura"
-                },
-                !context.demo,
-            ),
             (CLEANUP, "Limpiar historial…", any || undo),
         ] {
             if id == FILTER {
@@ -707,6 +697,21 @@ fn choose_cleanup(hwnd: HWND, context: &Context) -> Option<(i32, Vec<(u64, u64)>
             .contains(&choice)
             .then_some((choice, ids))
     }
+}
+
+pub fn configure_capture(owner: HWND, enabled: bool) -> Result<()> {
+    if enabled == capture_enabled() {
+        return Ok(());
+    }
+    unsafe {
+        if enabled {
+            AddClipboardFormatListener(owner)?;
+        } else {
+            RemoveClipboardFormatListener(owner)?;
+        }
+    }
+    HISTORY.with(|h| h.borrow_mut().enabled = enabled);
+    Ok(())
 }
 
 pub fn capture_enabled() -> bool {
@@ -1195,7 +1200,7 @@ fn template() -> Vec<u32> {
         (
             SEARCH,
             "EDIT",
-            WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32,
+            WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32 | ES_MULTILINE as u32,
             [48, 34, 212, 20],
             "",
         ),
@@ -1348,7 +1353,7 @@ pub fn check() -> Result<()> {
         assert!(!read(hwnd, CONTENT).contains("Activa la captura"));
         context.demo = false;
         refresh(hwnd, &mut context);
-        assert!(read(hwnd, CONTENT).contains("captura está pausada"));
+        assert!(read(hwnd, CONTENT).contains("Captura desactivada en Ajustes"));
         HISTORY.with(|h| h.borrow_mut().enabled = true);
         refresh(hwnd, &mut context);
         assert!(read(hwnd, CONTENT).contains("Esperando tu primera copia"));

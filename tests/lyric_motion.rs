@@ -52,3 +52,11 @@ fn new_songs_seeks_gaps_and_reduced_motion_never_scroll_old_lyrics() {
     assert!(!motion.active(now));
     assert_eq!(motion.progress(now), 1.0);
 }
+#[test]
+fn compact_line_scroll_waits_then_stops_at_the_end() {
+    use dynamicbar_native_preview::lyric_motion::compact_offset;
+    assert_eq!(compact_offset(1.5, 80.0), 0.0);
+    assert!((compact_offset(2.5, 80.0) - 24.0).abs() < 0.01);
+    assert_eq!(compact_offset(100.0, 80.0), 80.0);
+    assert_eq!(compact_offset(5.0, -1.0), 0.0);
+}

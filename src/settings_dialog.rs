@@ -27,6 +27,7 @@ const REDUCE: i32 = 923;
 const ACCENT: i32 = 924;
 const PC_CONTROLS: i32 = 925;
 const LYRICS: i32 = 926;
+const CAPTURE: i32 = 928;
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
 struct Context {
     initial: Preferences,
@@ -311,6 +312,57 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             return 1;
         }
+        if message == WM_COMMAND && w.0 & 0xffff == CAPTURE as usize {
+            if let Ok(menu) = CreatePopupMenu() {
+                for (id, title, on) in [
+                    (
+                        1,
+                        "Capturar copias automáticamente",
+                        (*context).initial.clipboard_enabled,
+                    ),
+                    (
+                        2,
+                        "Recibir notificaciones automáticamente",
+                        (*context).initial.notifications_enabled,
+                    ),
+                ] {
+                    let title: Vec<_> = title.encode_utf16().chain(Some(0)).collect();
+                    let _ = AppendMenuW(
+                        menu,
+                        MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED },
+                        id,
+                        PCWSTR(title.as_ptr()),
+                    );
+                }
+                let mut rect = RECT::default();
+                if let Ok(button) = GetDlgItem(Some(hwnd), CAPTURE) {
+                    let _ = GetWindowRect(button, &mut rect);
+                }
+                let choice = TrackPopupMenu(
+                    menu,
+                    TPM_RETURNCMD | TPM_NONOTIFY,
+                    rect.left,
+                    rect.bottom,
+                    None,
+                    hwnd,
+                    None,
+                )
+                .0;
+                let _ = DestroyMenu(menu);
+                if choice == 1 {
+                    (*context).initial.clipboard_enabled = !(*context).initial.clipboard_enabled;
+                }
+                if choice == 2 {
+                    (*context).initial.notifications_enabled =
+                        !(*context).initial.notifications_enabled;
+                }
+                status(
+                    hwnd,
+                    "Guardar aplica la captura automática; Cancelar conserva tus ajustes.",
+                );
+            }
+            return 1;
+        }
         if message == WM_COMMAND && w.0 & 0xffff == POSITION as usize {
             crate::window::choose_position(hwnd);
             return 1;
@@ -413,8 +465,15 @@ fn template() -> Vec<u32> {
             919,
             "STATIC",
             0,
-            [24, 120, 162, 36],
-            "Sin vistas previas al pasar el cursor ni avisos breves. Los pendientes siguen visibles y puedes abrir con un clic.",
+            [24, 120, 162, 24],
+            "Silencia vistas previas y avisos breves.",
+        ),
+        (
+            CAPTURE,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [12, 148, 174, 18],
+            "Copias y notificaciones…",
         ),
         (900, "STATIC", 0, [12, 170, 174, 12], "Pantalla completa"),
         (

@@ -68,6 +68,7 @@ const LYRIC_TIMER: usize = 6;
 const REMINDER_TIMER: usize = 7;
 const VOLUME_HUD_TIMER: usize = 8;
 const HALO_TIMER: usize = 9;
+const LYRIC_SCROLL_TIMER: usize = 40;
 const VISIBILITY_TIMER: usize = 10;
 const COUNTDOWN_TIMER: usize = 11;
 const NOTICE_TIMER: usize = 12;
@@ -337,6 +338,7 @@ struct App {
     lyric_song: Option<Song>,
     lyrics: Option<Arc<Lyrics>>,
     lyric_line: Option<String>,
+    lyric_index: Option<usize>,
     lyric_status: &'static str,
     lyric_pending: bool,
     lyric_retry: dynamicbar_native_preview::lyrics::LookupRetry,
@@ -500,6 +502,7 @@ impl App {
             lyric_song: None,
             lyrics: None,
             lyric_line: None,
+            lyric_index: None,
             lyric_status: "Sin letra sincronizada",
             lyric_pending: false,
             lyric_retry: Default::default(),
@@ -529,6 +532,7 @@ impl App {
             panel.show(false);
         }
         self.view = view;
+        self.configure_capture();
         self.transition_panel = None;
         if view == View::Music {
             self.shelf.set_section(Section::Music);
@@ -658,6 +662,14 @@ impl App {
     }
 
     fn build_transition_panel(&mut self) -> Result<()> {
+        self.renderer.set_compact_motion(
+            !self.reduce_motion
+                && self.motion.progress == 0.0
+                && self.target == 0.0
+                && !self.fullscreen_hidden
+                && self.current_dock() == Dock::Top
+                && self.data.track.as_ref().is_some_and(|t| t.playing),
+        );
         self.renderer.set_mixer(self.mixer_active);
         let dock = self.current_dock();
         self.renderer.set_dock(dock);
@@ -868,6 +880,14 @@ impl App {
     }
 
     fn render(&mut self) -> Result<()> {
+        self.renderer.set_compact_motion(
+            !self.reduce_motion
+                && self.motion.progress == 0.0
+                && self.target == 0.0
+                && !self.fullscreen_hidden
+                && self.current_dock() == Dock::Top
+                && self.data.track.as_ref().is_some_and(|t| t.playing),
+        );
         self.renderer.set_mixer(self.mixer_active);
         self.renderer.set_glow_phase(self.glow_motion.seconds());
         self.renderer.set_accent(self.preferences.accent);
@@ -1098,7 +1118,7 @@ impl App {
             } else {
                 surface
             };
-            self.handoff.cover(completed, bounds, dpi)?;
+            self.handoff.cover(completed, bounds, dpi, dock)?;
         }
         if full && new_geometry {
             unsafe {
@@ -1312,6 +1332,13 @@ impl App {
             let _ = unsafe { KillTimer(Some(self.hwnd), HALO_TIMER) };
             self.halo_timer = false;
         }
+        unsafe {
+            if self.renderer.compact_scroll_active() {
+                SetTimer(Some(self.hwnd), LYRIC_SCROLL_TIMER, 16, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), LYRIC_SCROLL_TIMER);
+            }
+        }
         self.schedule_playhead();
         self.schedule_lyrics();
         if self.trace_motion && self.frame_at.is_some() && self.traced_frames < 96 {
@@ -1325,8 +1352,26 @@ impl App {
         Ok(())
     }
 
+    fn configure_capture(&mut self) {
+        if self.demo || !self.interactive {
+            return;
+        }
+        let _ =
+            crate::clipboard_ui::configure_capture(self.hwnd, self.preferences.clipboard_enabled);
+        if self.preferences.notifications_enabled && self.notices_panel.is_none() {
+            self.notices_panel = crate::notification_ui::embedded(self.hwnd, false).ok();
+        }
+        if let Some(panel) = &self.notices_panel {
+            panel.configure_capture(
+                self.preferences.notifications_enabled,
+                self.view == View::Notices,
+            );
+        }
+    }
+
     fn apply_preferences(&mut self, preferences: Preferences) {
         self.preferences = preferences;
+        self.configure_capture();
         self.update_lyrics();
         self.reduce_motion = preferences.effective_reduce_motion(prefers_reduced_motion());
         crate::controls::set_reduce_motion(self.reduce_motion);
@@ -1643,14 +1688,16 @@ impl App {
             self.lyric_status = "Reintentando letra sincronizada…";
             changed = true;
         }
-        let line = self.lyrics.as_ref().and_then(|lyrics| {
+        let context = self.lyrics.as_ref().and_then(|lyrics| {
             let clock = self.data.track.as_ref()?.timeline.as_ref()?;
             let (position, duration) = clock.position(Instant::now());
-            (position < duration)
-                .then(|| lyrics.current_with_timing(position, self.lyric_timing))
-                .flatten()
+            (position < duration).then(|| lyrics.context_with_timing(position, self.lyric_timing))
         });
-        if self.lyric_line.as_deref() != line {
+        let context = context.unwrap_or_default();
+        let line = context.current;
+        if self.lyric_line.as_deref() != line || self.lyric_index != context.index {
+            self.renderer.reset_compact_scroll();
+            self.lyric_index = context.index;
             self.lyric_line = line.map(str::to_owned);
             changed = true;
         }
@@ -5539,6 +5586,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     app.update_notice_until=None;app.repaint();
                 },
                 VISIBILITY_TIMER => app.refresh_visibility(),
+                LYRIC_SCROLL_TIMER => {
+                    if app.fullscreen_hidden || !app.renderer.compact_scroll_active() { let _ = unsafe { KillTimer(Some(hwnd), LYRIC_SCROLL_TIMER) }; }
+                    else { app.repaint(); }
+                }
                 HALO_TIMER => {
                     if app.glow_motion.advance(0.067,app.preferences.glow_motion,!app.preferences.glow_visible||app.reduce_motion||app.fullscreen_hidden) {
                         if app.frame_at.is_none(){app.repaint();}
@@ -6010,6 +6061,7 @@ pub fn run(options: Options) -> Result<()> {
         app.update_reminders(true);
         app.clock();
         app.configure_visibility();
+        app.configure_capture();
         app.refresh_countdown();
         if app.countdown.phase == dynamicbar_native_preview::countdown::Phase::Finished
             && app.preferences.allow_notice(false)

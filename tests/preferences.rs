@@ -324,3 +324,19 @@ fn failed_legacy_backup_keeps_the_old_settings_and_current_saves_need_no_backup(
     assert!(root.starts_with(std::env::temp_dir()));
     fs::remove_dir_all(root).unwrap();
 }
+#[test]
+fn automatic_capture_defaults_on_and_opt_out_survives_restart() {
+    let root = fixture();
+    let mut value = Preferences::default();
+    assert!(value.clipboard_enabled && value.notifications_enabled);
+    value.clipboard_enabled = false;
+    value.notifications_enabled = false;
+    value.save(&root).unwrap();
+    let loaded = Preferences::load(&root).unwrap();
+    assert!(!loaded.clipboard_enabled && !loaded.notifications_enabled);
+    assert_eq!(
+        root.canonicalize().unwrap().parent().unwrap(),
+        std::env::temp_dir().canonicalize().unwrap()
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

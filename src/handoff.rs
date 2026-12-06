@@ -1,6 +1,6 @@
 //! Keep the completed image above the root while Windows changes its backing store.
 use crate::draw::Surface;
-use dynamicbar_native_preview::{state::Bounds, visual::bar_outline};
+use dynamicbar_native_preview::{dock::Dock, state::Bounds};
 use windows::{
     Win32::{
         Foundation::*,
@@ -63,18 +63,19 @@ impl Handoff {
             })
         }
     }
-    pub fn cover(&mut self, surface: &Surface, bounds: Bounds, dpi: u32) -> Result<()> {
+    pub fn cover(&mut self, surface: &Surface, bounds: Bounds, dpi: u32, dock: Dock) -> Result<()> {
         unsafe {
-            let points: Vec<_> = bar_outline(
-                bounds.width as f32 * 96.0 / dpi as f32,
-                bounds.height as f32 * 96.0 / dpi as f32,
-            )
-            .into_iter()
-            .map(|(x, y)| POINT {
-                x: (x * dpi as f32 / 96.0).round() as i32,
-                y: (y * dpi as f32 / 96.0).round() as i32,
-            })
-            .collect();
+            let points: Vec<_> = dock
+                .outline(
+                    bounds.width as f32 * 96.0 / dpi as f32,
+                    bounds.height as f32 * 96.0 / dpi as f32,
+                )
+                .into_iter()
+                .map(|(x, y)| POINT {
+                    x: (x * dpi as f32 / 96.0).round() as i32,
+                    y: (y * dpi as f32 / 96.0).round() as i32,
+                })
+                .collect();
             let region = CreatePolygonRgn(&points, WINDING);
             if region.is_invalid() || SetWindowRgn(self.hwnd, Some(region), false) == 0 {
                 let _ = DeleteObject(region.into());

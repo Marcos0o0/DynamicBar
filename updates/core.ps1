@@ -177,7 +177,7 @@ function Read-Release([string]$json) {
 }
 function Get-LyricsPreference([string]$directory) {
     $path=Join-Path $directory 'preferences.db'
-    $bytes=$null; $flags=3; $appearance=0; $enabled=$true; $legacy=0
+    $bytes=$null; $flags=3; $appearance=0; $enabled=$true; $legacy=0; $captureFlags=0
     if ([IO.File]::Exists($path)) {
         if ((Get-Item -LiteralPath $path).Length -gt 11) { throw 'Ajustes no reconocidos; no se modifican.' }
         $bytes=[IO.File]::ReadAllBytes($path)
@@ -185,12 +185,12 @@ function Get-LyricsPreference([string]$directory) {
         $magic=[Text.Encoding]::ASCII.GetString($bytes,0,8)
         if ($magic -ceq 'DBPREFS1' -and $bytes.Length -eq 9) { $legacy=1 }
         elseif ($magic -ceq 'DBPREFS2' -and $bytes.Length -eq 10) { $legacy=2; $appearance=$bytes[9] }
-        elseif ($magic -ceq 'DBPREFS3' -and $bytes.Length -eq 11 -and $bytes[10] -le 1) { $appearance=$bytes[9]; $enabled=$bytes[10] -eq 1 }
+        elseif ($magic -ceq 'DBPREFS3' -and $bytes.Length -eq 11 -and $bytes[10] -le 7) { $appearance=$bytes[9]; $enabled=($bytes[10] -band 1) -eq 1; $captureFlags=$bytes[10] -band 6 }
         else { throw 'Ajustes no reconocidos; no se modifican.' }
         $flags=$bytes[8]
         if (($flags -band 128) -ne 0 -or (($flags -shr 4) -band 3) -eq 3 -or ($appearance -band 240) -ne 0) { throw 'Opciones no reconocidas; no se modifican.' }
     }
-    return [pscustomobject]@{Path=$path;Previous=$bytes;Flags=$flags;Appearance=$appearance;Enabled=$enabled;Legacy=$legacy}
+    return [pscustomobject]@{Path=$path;Previous=$bytes;Flags=$flags;Appearance=$appearance;Enabled=$enabled;Legacy=$legacy;CaptureFlags=$captureFlags}
 }
 function Write-PreferenceBytes([string]$path,[byte[]]$bytes) {
     $directory=Split-Path $path -Parent
@@ -214,7 +214,7 @@ function Set-LyricsPreference([string]$directory,[bool]$enabled) {
         $backup=Join-Path $backups ('preferences-v'+$snapshot.Legacy+'-install-'+[guid]::NewGuid().ToString('N')+'.db')
         [IO.File]::WriteAllBytes($backup,$snapshot.Previous)
     }
-    $bytes=[Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]$snapshot.Flags+[byte]$snapshot.Appearance+[byte]$enabled
+    $bytes=[Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]$snapshot.Flags+[byte]$snapshot.Appearance+[byte]([byte]$enabled -bor $snapshot.CaptureFlags)
     Write-PreferenceBytes $snapshot.Path $bytes
     return $snapshot
 }

@@ -79,12 +79,12 @@ fn compact_sides_expand_inward_without_rotating_the_full_panel() {
     for (size, occupied, height) in [
         (CompactSize::Small, false, 156.0),
         (CompactSize::Medium, false, 176.0),
-        (CompactSize::Large, true, 344.0),
+        (CompactSize::Large, true, 232.0),
     ] {
         for dock in [Dock::Left, Dock::Right] {
             assert_eq!(
                 dock.size(occupied, size, 0.0),
-                (if occupied { 96.0 } else { 64.0 }, height)
+                (if occupied { 128.0 } else { 64.0 }, height)
             );
             assert_eq!(dock.size(occupied, size, 1.0), (584.0, 352.0));
             for p in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.5, 2.0] {

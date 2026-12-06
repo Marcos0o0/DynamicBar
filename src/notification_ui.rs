@@ -52,6 +52,7 @@ struct State {
         Instant,
     )>,
     suppressed: bool,
+    permission_attempted: bool,
     installation: Option<Installation>,
 }
 impl Default for State {
@@ -62,6 +63,7 @@ impl Default for State {
             status: "Pausado · pulsa Activar para solicitar acceso a Windows",
             request: None,
             suppressed: false,
+            permission_attempted: false,
             installation: None,
         }
     }
@@ -119,6 +121,43 @@ pub fn embedded(owner: HWND, demo: bool) -> Result<Embedded> {
 }
 
 impl Embedded {
+    pub fn configure_capture(&self, enabled: bool, request_permission: bool) {
+        if self.context.demo {
+            return;
+        }
+        if !enabled {
+            cancel_request(self.hwnd);
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                s.worker = None;
+                s.history.dismiss_preview();
+                s.permission_attempted = false;
+                s.status = "Recepción desactivada en Ajustes";
+            });
+            return;
+        }
+        let ready = STATE.with(|s| {
+            let s = s.borrow();
+            s.worker.is_some() || s.request.is_some()
+        });
+        if ready {
+            return;
+        }
+        let allowed = UserNotificationListener::Current()
+            .and_then(|l| l.GetAccessStatus())
+            .ok()
+            == Some(UserNotificationListenerAccessStatus::Allowed);
+        let attempted = STATE.with(|s| s.borrow().permission_attempted);
+        if allowed || request_permission {
+            STATE.with(|s| s.borrow_mut().permission_attempted = true);
+            activate(self.hwnd, self.context.owner);
+        } else if !attempted {
+            STATE.with(|s| {
+                s.borrow_mut().status = "Abre Notificaciones para conceder el permiso de Windows"
+            });
+        }
+    }
+
     /// Width and height are the parent client size in physical pixels.
     pub fn layout(&mut self, width: i32, height: i32, dpi: u32) -> Result<()> {
         let s = |value| crate::controls::scale(value, dpi.max(96));
@@ -156,7 +195,6 @@ impl Embedded {
                 SendMessageW(self.hwnd, WM_APP + 62, None, None);
             } else if !visible && active {
                 clear_view(self.hwnd);
-                cancel_request(self.hwnd);
                 SendMessageW(self.hwnd, WM_APP + 62, None, None);
             }
             crate::controls::visibility(self.hwnd, visible);
@@ -223,7 +261,7 @@ fn reception_action(demo: bool, state: &State) -> (&'static str, bool) {
 fn choose_more(hwnd: HWND, c: &Context) -> Option<i32> {
     let key = selected(hwnd, c);
     let selected = key.is_some();
-    let (any, unread, private, action_label, action_enabled) = STATE.with(|s| {
+    let (any, unread, private, _action_label, _action_enabled) = STATE.with(|s| {
         let s = s.borrow();
         (
             !s.history.entries.is_empty(),
@@ -233,7 +271,6 @@ fn choose_more(hwnd: HWND, c: &Context) -> Option<i32> {
             reception_action(c.demo, &s).1,
         )
     });
-    let action_text: Vec<_> = action_label.encode_utf16().chain(Some(0)).collect();
     unsafe {
         let control = GetDlgItem(Some(hwnd), UNMUTE).ok()?;
         let mut bounds = RECT::default();
@@ -264,7 +301,6 @@ fn choose_more(hwnd: HWND, c: &Context) -> Option<i32> {
                 },
                 true,
             ),
-            (ACTIVATE, PCWSTR(action_text.as_ptr()), action_enabled),
             (READ_ALL, w!("Marcar todo leído"), unread),
             (MUTE, w!("Silenciar app seleccionada"), selected),
             (UNMUTE, w!("Restablecer apps silenciadas"), true),
@@ -415,11 +451,11 @@ fn selection(hwnd: HWND, c: &Context) {
                 if c.demo {
                     "Aquí leerás las notificaciones de tus aplicaciones. Esta demostración no recibe notificaciones de Windows."
                 } else if s.request.is_some() {
-                    "Esperando el permiso de Windows. Cerrar cancela esta solicitud."
+                    "Esperando tu decisión en el permiso de Windows."
                 } else if s.worker.is_some() {
                     "Esperando notificaciones nuevas. No se carga el historial anterior de Windows; las apps silenciadas no aparecen."
                 } else if s.installation == Some(Installation::Unavailable) {
-                    "No se pudo comprobar la instalación. Vuelve a pulsar Activar recepción para reintentar; no se ha solicitado permiso."
+                    "No se pudo comprobar la instalación. Reabre Notificaciones para reintentar; no se ha solicitado permiso."
                 } else {
                     if s.status=="Pausado · pulsa Activar para solicitar acceso a Windows" || s.status=="Recepción pausada · historial conservado en esta sesión" {
                         "La recepción está pausada. Activar recepción solicita acceso a Windows; no importa notificaciones anteriores."
@@ -506,7 +542,7 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
             (LIST, !empty),
             (READ, chosen),
             (SHOW, chosen && private && !c.reveal),
-            (ACTIVATE, empty && !c.demo && !receiving),
+            (ACTIVATE, false),
         ] {
             crate::controls::visibility(GetDlgItem(Some(hwnd), id)?, show);
         }
@@ -1007,7 +1043,7 @@ fn template() -> Vec<u32> {
         (
             SEARCH,
             "EDIT",
-            WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32,
+            WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32 | ES_MULTILINE as u32,
             [48, 38, 210, 20],
             "",
         ),

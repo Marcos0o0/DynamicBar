@@ -1,5 +1,9 @@
 use std::time::{Duration, Instant};
 
+pub fn compact_offset(seconds: f32, overflow: f32) -> f32 {
+    ((seconds - 1.5).max(0.0) * 24.0).min(overflow.max(0.0))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key {
     pub track: u64,
