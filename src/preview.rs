@@ -220,6 +220,8 @@ pub fn render(folder: &Path) -> Result<()> {
                     "compact-weather-night-idle",
                     "compact-weather-notice-idle",
                     "compact-weather-small-notice-idle",
+                    "compact-weather-notice-seven-idle",
+                    "compact-weather-small-notice-many-idle",
                     "compact-weather-cold-idle",
                     "compact-volume",
                     "compact-volume-idle",
@@ -574,7 +576,13 @@ pub fn render(folder: &Path) -> Result<()> {
                             }
                             _ => None,
                         },
-                        notification_count: usize::from(scene.contains("notice")),
+                        notification_count: if scene.contains("notice-many") {
+                            20
+                        } else if scene.contains("notice-seven") {
+                            7
+                        } else {
+                            usize::from(scene.contains("notice"))
+                        },
                         copy_feedback: match scene {
                             "compact-copy-text"
                             | "compact-copy-text-idle"

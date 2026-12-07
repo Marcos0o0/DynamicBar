@@ -227,3 +227,69 @@ fn accent_search_keeps_private_content_hidden() {
     h.private = false;
     assert_eq!(h.matching("garcia musica", false).len(), 1);
 }
+
+#[test]
+fn notification_badge_clicks_cover_the_whole_icon_at_every_scale() {
+    use dynamicbar_native_preview::notifications::{badge_hit, badge_hit_bounds};
+    for dpi in [96, 144, 192] {
+        let scale = |v| v * dpi as i32 / 96;
+        assert!(badge_hit(
+            scale(280),
+            scale(40),
+            dpi,
+            false,
+            scale(229),
+            scale(12)
+        ));
+        assert!(badge_hit(
+            scale(280),
+            scale(40),
+            dpi,
+            false,
+            scale(252),
+            scale(29)
+        ));
+        assert!(!badge_hit(
+            scale(280),
+            scale(40),
+            dpi,
+            false,
+            scale(190),
+            scale(20)
+        ));
+        assert!(badge_hit(
+            scale(64),
+            scale(112),
+            dpi,
+            true,
+            scale(20),
+            scale(78)
+        ));
+        assert!(badge_hit(
+            scale(64),
+            scale(112),
+            dpi,
+            true,
+            scale(48),
+            scale(88)
+        ));
+        assert!(!badge_hit(
+            scale(64),
+            scale(112),
+            dpi,
+            true,
+            scale(32),
+            scale(32)
+        ));
+        let area = badge_hit_bounds(scale(280), scale(40), dpi, false);
+        assert!(!badge_hit(
+            scale(280),
+            scale(40),
+            dpi,
+            false,
+            area.x + area.width,
+            area.y
+        ));
+    }
+    assert!(!badge_hit(0, 0, 96, false, 0, 0));
+}

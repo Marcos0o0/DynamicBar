@@ -234,3 +234,41 @@ pub fn bounded_body(parts: impl IntoIterator<Item = String>) -> String {
     }
     body
 }
+
+/// Shared by the compact badge's tooltip and click target, in physical pixels.
+pub fn badge_hit_bounds(width: i32, height: i32, dpi: u32, side: bool) -> crate::state::Bounds {
+    let scale = |v: i32| {
+        ((i64::from(v) * i64::from(dpi.max(96)) + 48) / 96).min(i64::from(i32::MAX)) as i32
+    };
+    let (width, height) = (width.max(0), height.max(0));
+    let (left, top, right, bottom) = if side {
+        (
+            scale(8),
+            height.saturating_sub(scale(48)),
+            width.saturating_sub(scale(8)),
+            height.saturating_sub(scale(8)),
+        )
+    } else {
+        (
+            width.saturating_sub(scale(66)),
+            scale(4),
+            width.saturating_sub(scale(16)),
+            height.saturating_sub(scale(4)),
+        )
+    };
+    let (x, y) = (left.clamp(0, width), top.clamp(0, height));
+    crate::state::Bounds {
+        x,
+        y,
+        width: right.clamp(x, width) - x,
+        height: bottom.clamp(y, height) - y,
+    }
+}
+
+pub fn badge_hit(width: i32, height: i32, dpi: u32, side: bool, x: i32, y: i32) -> bool {
+    let area = badge_hit_bounds(width, height, dpi, side);
+    x >= area.x
+        && y >= area.y
+        && x < area.x.saturating_add(area.width)
+        && y < area.y.saturating_add(area.height)
+}

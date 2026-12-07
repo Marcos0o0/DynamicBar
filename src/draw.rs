@@ -156,6 +156,33 @@ impl Drop for Surface {
     }
 }
 
+fn create_bell_shape(factory: &ID2D1Factory) -> Result<ID2D1PathGeometry> {
+    let point = |x, y| windows_numerics::Vector2 { X: x, Y: y };
+    unsafe {
+        let shape = factory.CreatePathGeometry()?;
+        let sink = shape.Open()?;
+        sink.BeginFigure(point(0.0, -5.9), D2D1_FIGURE_BEGIN_FILLED);
+        for (p1, p2, p3) in [
+            ((-3.0, -5.9), (-5.1, -4.0), (-5.1, -1.4)),
+            ((-5.1, 1.1), (-5.1, 2.5), (-6.6, 4.2)),
+            ((-6.9, 4.7), (-6.5, 5.0), (-5.8, 5.0)),
+            ((-2.0, 5.0), (2.0, 5.0), (5.8, 5.0)),
+            ((6.5, 5.0), (6.9, 4.7), (6.6, 4.2)),
+            ((5.1, 2.5), (5.1, 1.1), (5.1, -1.4)),
+            ((5.1, -4.0), (3.0, -5.9), (0.0, -5.9)),
+        ] {
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: point(p1.0, p1.1),
+                point2: point(p2.0, p2.1),
+                point3: point(p3.0, p3.1),
+            });
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(shape)
+    }
+}
+
 fn format(
     writer: &IDWriteFactory,
     size: f32,
@@ -573,6 +600,7 @@ struct CompactLine {
     started: std::time::Instant,
 }
 pub struct Renderer {
+    bell_shape: ID2D1PathGeometry,
     weather: Option<dynamicbar_native_preview::weather::Reading>,
     notice_logo: Option<(Arc<Cover>, ID2D1Bitmap)>,
     corner_rounding: u8,
@@ -690,41 +718,33 @@ impl Renderer {
                 );
             }
         } else {
-            self.bell(x + size / 2.0, y + size / 2.0, size * 0.7);
+            self.bell(x + size / 2.0, y + size / 2.0, size * 0.7, true);
         }
     }
-    fn bell(&self, x: f32, y: f32, size: f32) {
-        self.brush(0xa2c8e5, 1.0);
+    fn bell(&self, x: f32, y: f32, size: f32, active: bool) {
+        self.brush(if active { 0xb4d9f3 } else { 0x9eafbd }, 1.0);
         unsafe {
-            self.canvas.DrawRoundedRectangle(
-                &rounded(
-                    rect(
-                        x - size * 0.30,
-                        y - size * 0.32,
-                        x + size * 0.30,
-                        y + size * 0.20,
-                    ),
-                    size * 0.22,
-                ),
-                &self.brush,
-                1.2,
-                None,
-            );
-            self.canvas.DrawLine(
-                windows_numerics::Vector2 {
-                    X: x - size * 0.4,
-                    Y: y + size * 0.25,
-                },
-                windows_numerics::Vector2 {
-                    X: x + size * 0.4,
-                    Y: y + size * 0.25,
-                },
-                &self.brush,
-                1.2,
-                None,
-            );
+            let mut previous = windows_numerics::Matrix3x2::default();
+            self.canvas.GetTransform(&mut previous);
+            self.canvas.SetTransform(&windows_numerics::Matrix3x2 {
+                M11: size / 18.0,
+                M12: 0.0,
+                M21: 0.0,
+                M22: size / 18.0,
+                M31: x,
+                M32: y,
+            });
+            if active {
+                self.canvas
+                    .FillGeometry(&self.bell_shape, &self.brush, None);
+            } else {
+                self.canvas
+                    .DrawGeometry(&self.bell_shape, &self.brush, 1.5, None);
+            }
+            self.circle(0.0, -6.8, 1.1);
+            self.circle(0.0, 6.9, 1.25);
+            self.canvas.SetTransform(&previous);
         }
-        self.circle(x, y + size * 0.39, size * 0.075);
     }
     pub fn set_corner_rounding(&mut self, value: u8) {
         self.corner_rounding = value.min(3);
@@ -834,6 +854,7 @@ impl Renderer {
     pub fn new() -> Result<Self> {
         unsafe {
             let api: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let bell_shape = create_bell_shape(&api)?;
             let canvas = api.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
                 pixelFormat: pixel_format(),
@@ -896,6 +917,7 @@ impl Renderer {
             )?;
             Ok(Self {
                 corner_rounding: 0,
+                bell_shape,
                 weather: None,
                 notice_logo: None,
                 compact_motion: false,
@@ -1310,29 +1332,24 @@ impl Renderer {
             }
         }
         if !frame.full && frame.notification_count > 0 {
-            let y = if self.dock == Dock::Top {
-                29.0
-            } else {
-                h - 28.0
-            };
-            self.bell(
-                if self.dock == Dock::Top {
-                    w - 45.0
-                } else {
-                    w / 2.0 - 9.0
-                },
-                y,
-                11.0,
-            );
+            let side = self.dock != Dock::Top;
+            let y = if side { h - 28.0 } else { 20.0 };
+            self.bell(if side { w / 2.0 - 11.0 } else { w - 54.0 }, y, 18.0, true);
+            let left = if side { w / 2.0 + 2.0 } else { w - 43.0 };
             self.text(
                 &if frame.notification_count > 9 {
                     "9+".into()
                 } else {
                     frame.notification_count.to_string()
                 },
-                rect(w - 38.0, y - 8.0, w - 21.0, y + 8.0),
-                &self.centered_small,
-                0xa2c8e5,
+                rect(
+                    left,
+                    y - 11.0,
+                    left + if side { 21.0 } else { 19.0 },
+                    y + 11.0,
+                ),
+                &self.centered_label,
+                0xb4d9f3,
             );
         }
         unsafe { self.canvas.EndDraw(None, None)? };
@@ -1381,7 +1398,7 @@ impl Renderer {
             self.notice_icon(center - 16.0, 18.0, 32.0);
         }
         if frame.notification_count == 0 {
-            self.bell(center, height - 28.0, 12.0);
+            self.bell(center, height - 28.0, 18.0, false);
         }
     }
 
@@ -1588,11 +1605,11 @@ impl Renderer {
             let group_width = clock_width + 52.0 + temperature_width;
             let available = width
                 - if frame.notification_count > 0 {
-                    42.0
+                    56.0
                 } else {
                     0.0
                 };
-            let left = ((available - group_width) / 2.0).round().max(20.0);
+            let left = ((available - group_width) / 2.0).round().max(28.0);
             self.text(
                 frame.clock,
                 rect(left, 2.0, left + clock_width + 2.0, 38.0),

@@ -58,9 +58,11 @@ pub fn set_reduce_motion(value: bool) {
     REDUCED_MOTION.set(value);
 }
 
+type NoticeTipKey = (i32, i32, u32, bool, usize);
 #[derive(Default)]
 pub struct Controls {
-    notice_tip: std::cell::Cell<Option<(i32, i32, u32, bool)>>,
+    notice_tip: std::cell::Cell<Option<NoticeTipKey>>,
+    notice_tip_text: std::cell::RefCell<Vec<u16>>,
     buttons: [HWND; 4],
     volume_label: HWND,
     pub volume: HWND,
@@ -86,8 +88,16 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn notification_tip(&self, width: i32, height: i32, dpi: u32, side: bool, visible: bool) {
-        let key = visible.then_some((width, height, dpi, side));
+    pub fn notification_tip(
+        &self,
+        width: i32,
+        height: i32,
+        dpi: u32,
+        side: bool,
+        count: usize,
+        visible: bool,
+    ) {
+        let key = visible.then_some((width, height, dpi, side, count));
         if self.notice_tip.get() == key || self.tips.is_invalid() {
             return;
         }
@@ -109,21 +119,23 @@ impl Controls {
             );
             if visible {
                 tool.uFlags = TTF_SUBCLASS;
-                tool.rect = RECT {
-                    left: width - scale(60, dpi),
-                    right: width,
-                    top: if side {
-                        height - scale(55, dpi)
-                    } else {
-                        scale(20, dpi)
-                    },
-                    bottom: height,
-                };
-                tool.lpszText = windows::core::PWSTR(
-                    w!("Notificaciones. Haz clic en la campana para verlas.")
-                        .0
-                        .cast_mut(),
+                let area = dynamicbar_native_preview::notifications::badge_hit_bounds(
+                    width, height, dpi, side,
                 );
+                tool.rect = RECT {
+                    left: area.x,
+                    top: area.y,
+                    right: area.x + area.width,
+                    bottom: area.y + area.height,
+                };
+                let caption = match count {
+                    0 => "Notificaciones. Haz clic para abrirlas.".to_owned(),
+                    1 => "1 notificación sin leer. Haz clic para abrirla.".to_owned(),
+                    value => format!("{value} notificaciones sin leer. Haz clic para abrirlas."),
+                };
+                let mut text = self.notice_tip_text.borrow_mut();
+                *text = caption.encode_utf16().chain(Some(0)).collect();
+                tool.lpszText = windows::core::PWSTR(text.as_mut_ptr());
                 SendMessageW(
                     self.tips,
                     TTM_ADDTOOLW,
@@ -2022,6 +2034,28 @@ pub fn check_seek() -> Result<()> {
         )?;
         let result = (|| -> Result<()> {
             let mut controls = Controls::new(parent, HINSTANCE::default())?;
+            for count in [7, 20] {
+                controls.notification_tip(280, 40, 96, false, count, true);
+                let mut caption = vec![0u16; 256];
+                let mut tool = TTTOOLINFOW {
+                    cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
+                    hwnd: parent,
+                    uId: 42,
+                    lpszText: windows::core::PWSTR(caption.as_mut_ptr()),
+                    ..Default::default()
+                };
+                SendMessageW(
+                    controls.tips,
+                    TTM_GETTEXTW,
+                    Some(WPARAM(caption.len())),
+                    Some(LPARAM(&mut tool as *mut TTTOOLINFOW as isize)),
+                );
+                assert!(
+                    String::from_utf16_lossy(&caption)
+                        .starts_with(&format!("{count} notificaciones sin leer"))
+                );
+            }
+            controls.notification_tip(280, 40, 96, false, 0, false);
             for width in [560, 584] {
                 controls.layout(width, 352, 96);
                 let (music_left, _, music_width, _) = crate::panel::View::Music.navigation_bounds();

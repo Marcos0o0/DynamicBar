@@ -1348,6 +1348,7 @@ impl App {
             bounds.height,
             dpi,
             dock != Dock::Top,
+            notice_count,
             !full && (notice_count > 0 || dock != Dock::Top),
         );
         self.full = full;
@@ -5439,7 +5440,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             WM_MOUSELEAVE if app.position_drag.is_none() => app.left(),
             WM_LBUTTONUP if !app.pinned => {
                 let (unread,preview,_)=crate::notification_ui::summary();
-                let notice_hit=app.layout.is_some_and(|(b,dpi)| (l.0&0xffff)as i32>b.width-scale(60,dpi) && ((l.0>>16)&0xffff)as i32>=if app.current_dock()==Dock::Top {scale(20,dpi)}else{b.height-scale(55,dpi)});
+                let notice_hit=app.layout.is_some_and(|(b,dpi)| dynamicbar_native_preview::notifications::badge_hit(b.width,b.height,dpi,app.current_dock()!=Dock::Top,(l.0&0xffff)as i32,((l.0>>16)&0xffff)as i32));
                 if preview.is_some() || (unread>0 || app.current_dock()!=Dock::Top) && notice_hit {
                     let _=unsafe{PostMessageW(Some(hwnd),NOTICES_OPEN,WPARAM(0),LPARAM(0))};
                     return true;
