@@ -176,6 +176,8 @@ pub fn render(folder: &Path) -> Result<()> {
                     "music-neutral",
                     "music-no-glow",
                     "music-hover",
+                    "music-navigation-hover",
+                    "music-navigation-pressed",
                     "music-pressed",
                     "music-long",
                     "music-empty",
@@ -479,6 +481,22 @@ pub fn render(folder: &Path) -> Result<()> {
                         if scene == "music-pressed" {
                             SetPropW(
                                 play,
+                                w!("DynamicBar.PressValue"),
+                                Some(HANDLE(1001usize as *mut _)),
+                            )?;
+                        }
+                    }
+                    if matches!(scene, "music-navigation-hover" | "music-navigation-pressed") {
+                        let tab =
+                            GetDlgItem(Some(parent), crate::panel::View::Shelf.command() as i32)?;
+                        SetPropW(
+                            tab,
+                            w!("DynamicBar.HoverValue"),
+                            Some(HANDLE(1001usize as *mut _)),
+                        )?;
+                        if scene == "music-navigation-pressed" {
+                            SetPropW(
+                                tab,
                                 w!("DynamicBar.PressValue"),
                                 Some(HANDLE(1001usize as *mut _)),
                             )?;

@@ -775,6 +775,35 @@ pub fn add_tooltips(parent: HWND, tips: &[(HWND, PCWSTR)]) -> HWND {
         ) else {
             return HWND::default();
         };
+        if !crate::dialog_theme::high_contrast() {
+            // Native tooltip colors are ignored while visual styles remain enabled.
+            let _ = SetWindowTheme(tooltip, w!(""), w!(""));
+            SendMessageW(
+                tooltip,
+                TTM_SETTIPBKCOLOR,
+                Some(WPARAM(rgb(0x24252b).0 as usize)),
+                None,
+            );
+            SendMessageW(
+                tooltip,
+                TTM_SETTIPTEXTCOLOR,
+                Some(WPARAM(rgb(INK).0 as usize)),
+                None,
+            );
+            let dpi = GetDpiForWindow(parent).max(96);
+            let padding = RECT {
+                left: scale(8, dpi),
+                top: scale(5, dpi),
+                right: scale(8, dpi),
+                bottom: scale(5, dpi),
+            };
+            SendMessageW(
+                tooltip,
+                TTM_SETMARGIN,
+                None,
+                Some(LPARAM(&padding as *const RECT as isize)),
+            );
+        }
         SendMessageW(tooltip, TTM_SETMAXTIPWIDTH, None, Some(LPARAM(280)));
         for (target, caption) in tips {
             let tool = TTTOOLINFOW {
@@ -1568,7 +1597,12 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
             })
             .or_else(|| Some(blend_color(BACK, hovered, hover_amount)))
         };
-        let fill = if tab && selected {
+        let fill = if tab {
+            let opacity = if selected {
+                32.0 + 12.0 * hover_amount + 8.0 * press_amount
+            } else {
+                20.0 * hover_amount + 28.0 * press_amount
+            };
             let _ = crate::draw::paint_control_alpha(
                 dc,
                 rect,
@@ -1579,7 +1613,7 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                     focused: false,
                     playing: false,
                 },
-                (32.0 + 12.0 * hover_amount + 8.0 * press_amount).round() as u8,
+                opacity.round() as u8,
             );
             None
         } else if quiet {
@@ -2028,6 +2062,16 @@ pub fn check_seek() -> Result<()> {
         )?;
         let result = (|| -> Result<()> {
             let mut controls = Controls::new(parent, HINSTANCE::default())?;
+            if !crate::dialog_theme::high_contrast() {
+                assert_eq!(
+                    SendMessageW(controls.tips, TTM_GETTIPBKCOLOR, None, None).0 as u32,
+                    rgb(0x24252b).0
+                );
+                assert_eq!(
+                    SendMessageW(controls.tips, TTM_GETTIPTEXTCOLOR, None, None).0 as u32,
+                    rgb(INK).0
+                );
+            }
             for count in [7, 20] {
                 controls.notification_tip(280, 40, 96, false, count, true);
                 let mut caption = vec![0u16; 256];
