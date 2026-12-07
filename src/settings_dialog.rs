@@ -32,6 +32,52 @@ const LYRICS: i32 = 926;
 const CAPTURE: i32 = 928;
 const CORNERS: i32 = 929;
 const CORNER_PREVIEW: i32 = 930;
+const AUTO_HIDE: i32 = 931;
+const CATEGORIES: [i32; 3] = [940, 941, 942];
+const PAGES: [&[i32]; 3] = [
+    &[
+        917,
+        SIZE_SMALL,
+        SIZE_MEDIUM,
+        SIZE_LARGE,
+        CORNER_PREVIEW,
+        CORNERS,
+        ACCENT,
+        SHOW_GLOW,
+        GLOW,
+        REDUCE,
+    ],
+    &[
+        AUTO_HIDE,
+        HOVER,
+        WHEEL,
+        HIDE,
+        CONCENTRATION,
+        CAPTURE,
+        LYRICS,
+        927,
+    ],
+    &[910, UPDATES, INSTALL, STARTUP, PC_CONTROLS, POSITION],
+];
+fn category(hwnd: HWND, selected: usize) {
+    for (index, ids) in PAGES.iter().enumerate() {
+        unsafe {
+            set_check(hwnd, CATEGORIES[index], index == selected);
+            for id in *ids {
+                if let Ok(control) = GetDlgItem(Some(hwnd), *id) {
+                    let _ = ShowWindow(
+                        control,
+                        if index == selected {
+                            SW_SHOWNA
+                        } else {
+                            SW_HIDE
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
 struct Context {
     initial: Preferences,
@@ -256,6 +302,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             for (id, value) in [
                 (HIDE, context.initial.hide_fullscreen),
+                (AUTO_HIDE, context.initial.auto_hide),
                 (WHEEL, context.initial.volume_wheel),
                 (GLOW, context.initial.glow_motion),
                 (CONCENTRATION, context.initial.concentration),
@@ -280,6 +327,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             accent_label(hwnd, context.initial.accent);
             sync_options(hwnd);
+            category(hwnd, 0);
             status(
                 hwnd,
                 if context.warning {
@@ -287,7 +335,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 } else if context.demo {
                     "Perfil de demostración. Sus ajustes se guardan por separado."
                 } else {
-                    "Guardar aplica estas opciones. La posición se aplica al elegirla."
+                    ""
                 },
             );
             if !context.demo
@@ -310,6 +358,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             return 0;
         }
         if message == WM_COMMAND
+            && let Some(index) = CATEGORIES
+                .iter()
+                .position(|id| *id as usize == w.0 & 0xffff)
+        {
+            category(hwnd, index);
+            return 1;
+        }
+        if message == WM_COMMAND
             && [CONCENTRATION as usize, SHOW_GLOW as usize, REDUCE as usize]
                 .contains(&(w.0 & 0xffff))
         {
@@ -323,6 +379,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         if message == WM_COMMAND && w.0 & 0xffff == IDOK.0 as usize {
             let next = Preferences {
                 hide_fullscreen: checked(hwnd, HIDE),
+                auto_hide: checked(hwnd, AUTO_HIDE),
                 concentration: checked(hwnd, CONCENTRATION),
                 compact_size: if checked(hwnd, SIZE_SMALL) {
                     CompactSize::Small
@@ -512,210 +569,208 @@ fn template() -> Vec<u32> {
         out.extend(value.encode_utf16().chain(Some(0)));
     }
     let items = [
-        (917, "STATIC", 0, [12, 12, 174, 12], "Barra y apariencia"),
+        (
+            CATEGORIES[0],
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32 | WS_GROUP.0,
+            [12, 12, 118, 22],
+            "Apariencia",
+        ),
+        (
+            CATEGORIES[1],
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
+            [136, 12, 118, 22],
+            "Uso",
+        ),
+        (
+            CATEGORIES[2],
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
+            [260, 12, 118, 22],
+            "Sistema",
+        ),
+        (
+            917,
+            "STATIC",
+            0,
+            [16, 49, 170, 12],
+            "Tamaño de la barra cerrada",
+        ),
         (
             SIZE_SMALL,
             "BUTTON",
-            WS_TABSTOP.0 | WS_GROUP.0 | BS_AUTORADIOBUTTON as u32,
-            [12, 30, 52, 20],
-            "S",
+            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32 | WS_GROUP.0,
+            [16, 68, 114, 22],
+            "Pequeña",
         ),
         (
             SIZE_MEDIUM,
             "BUTTON",
-            BS_AUTORADIOBUTTON as u32,
-            [72, 30, 52, 20],
-            "M",
+            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
+            [138, 68, 114, 22],
+            "Mediana",
         ),
         (
             SIZE_LARGE,
             "BUTTON",
-            BS_AUTORADIOBUTTON as u32,
-            [132, 30, 54, 20],
-            "L",
+            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
+            [260, 68, 114, 22],
+            "Grande",
         ),
         (
             CORNER_PREVIEW,
             "STATIC",
             SS_OWNERDRAW.0,
-            [12, 55, 42, 16],
+            [16, 104, 42, 20],
             "Vista previa de esquinas",
         ),
         (
             CORNERS,
             "BUTTON",
             WS_TABSTOP.0,
-            [60, 55, 126, 16],
+            [68, 104, 160, 20],
             "Esquinas: Suaves ▾",
+        ),
+        (
+            ACCENT,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [238, 104, 136, 20],
+            "Acento: Carátula ▾",
         ),
         (
             SHOW_GLOW,
             "BUTTON",
-            WS_TABSTOP.0 | WS_GROUP.0 | BS_AUTOCHECKBOX as u32,
-            [12, 74, 174, 16],
-            "Mostrar glow inferior",
-        ),
-        (
-            CONCENTRATION,
-            "BUTTON",
-            WS_TABSTOP.0 | WS_GROUP.0 | BS_AUTOCHECKBOX as u32,
-            [12, 98, 174, 16],
-            "Modo concentración",
-        ),
-        (
-            919,
-            "STATIC",
-            0,
-            [24, 120, 162, 24],
-            "Silencia vistas previas y avisos breves.",
-        ),
-        (
-            CAPTURE,
-            "BUTTON",
-            WS_TABSTOP.0,
-            [12, 148, 174, 18],
-            "Copias y notificaciones…",
-        ),
-        (900, "STATIC", 0, [12, 170, 174, 12], "Pantalla completa"),
-        (
-            HIDE,
-            "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [12, 192, 174, 16],
-            "Ocultar en pantalla completa",
-        ),
-        (
-            905,
-            "STATIC",
-            0,
-            [24, 214, 162, 30],
-            "Sobre juegos y vídeos. Solo se comprueba la pantalla de la barra.",
-        ),
-        (
-            POSITION,
-            "BUTTON",
-            WS_TABSTOP.0,
-            [12, 249, 174, 20],
-            "Posición de la barra…",
-        ),
-        (
-            906,
-            "STATIC",
-            0,
-            [204, 12, 174, 12],
-            "Interacción y efectos",
-        ),
-        (
-            WHEEL,
-            "BUTTON",
-            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [204, 34, 174, 16],
-            "Volumen con la rueda",
-        ),
-        (
-            920,
-            "STATIC",
-            0,
-            [216, 56, 162, 26],
-            "Al pasar la rueda sobre la barra cerrada.",
+            [16, 143, 350, 20],
+            "Mostrar glow",
         ),
         (
             GLOW,
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [204, 90, 174, 16],
-            "Animar el glow",
-        ),
-        (
-            907,
-            "STATIC",
-            0,
-            [216, 112, 162, 16],
-            "Solo durante reproducción.",
+            [16, 172, 350, 20],
+            "Glow reactivo con música",
         ),
         (
             REDUCE,
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [204, 132, 174, 16],
+            [16, 201, 350, 20],
             "Reducir movimiento",
+        ),
+        (
+            AUTO_HIDE,
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+            [16, 49, 350, 20],
+            "Ocultar hasta acercar el cursor al borde",
         ),
         (
             HOVER,
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [204, 154, 174, 16],
-            "Vista previa al pasar el cursor",
+            [16, 78, 350, 20],
+            "Abrir al pasar el cursor",
+        ),
+        (
+            WHEEL,
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+            [16, 107, 350, 20],
+            "Ajustar volumen con la rueda",
+        ),
+        (
+            HIDE,
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+            [16, 136, 350, 20],
+            "Ocultar en pantalla completa",
+        ),
+        (
+            CONCENTRATION,
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+            [16, 165, 350, 20],
+            "Concentración: sin avisos emergentes",
+        ),
+        (
+            CAPTURE,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [16, 196, 174, 22],
+            "Copias y notificaciones…",
+        ),
+        (
+            LYRICS,
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+            [200, 196, 174, 22],
+            "Letras sincronizadas",
+        ),
+        (
+            927,
+            "STATIC",
+            0,
+            [200, 222, 174, 22],
+            "LRCLIB recibe canción, artista y duración.",
         ),
         (
             910,
             "STATIC",
             0,
-            [204, 180, 174, 12],
+            [16, 49, 350, 14],
             concat!("Nunvi · Beta ", env!("CARGO_PKG_VERSION")),
         ),
         (
             UPDATES,
             "BUTTON",
             WS_TABSTOP.0,
-            [204, 197, 174, 20],
+            [16, 78, 174, 24],
             "Buscar actualizaciones…",
         ),
         (
             INSTALL,
             "BUTTON",
             WS_TABSTOP.0,
-            [204, 223, 174, 20],
+            [200, 78, 174, 24],
             "Instalar en este equipo…",
         ),
         (
             STARTUP,
             "BUTTON",
             WS_TABSTOP.0,
-            [204, 249, 174, 20],
+            [16, 116, 174, 24],
             "Inicio con Windows…",
+        ),
+        (
+            POSITION,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [200, 116, 174, 24],
+            "Posición de la barra…",
         ),
         (
             PC_CONTROLS,
             "BUTTON",
             WS_TABSTOP.0,
-            [204, 276, 174, 20],
+            [16, 154, 174, 24],
             "Controles del PC…",
         ),
-        (
-            LYRICS,
-            "BUTTON",
-            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [12, 276, 174, 20],
-            "Consultar letras en LRCLIB",
-        ),
-        (
-            927,
-            "STATIC",
-            0,
-            [12, 300, 366, 18],
-            "Envía título, artista y duración a LRCLIB para buscar la letra.",
-        ),
-        (STATUS, "STATIC", 0, [12, 324, 366, 24], ""),
-        (
-            ACCENT,
-            "BUTTON",
-            WS_TABSTOP.0,
-            [12, 358, 174, 18],
-            "Acento: Carátula ▾",
-        ),
+        (STATUS, "STATIC", 0, [16, 252, 358, 22], ""),
         (
             IDOK.0,
             "BUTTON",
             WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32,
-            [230, 358, 70, 18],
+            [218, 282, 74, 22],
             "Guardar",
         ),
         (
             IDCANCEL.0,
             "BUTTON",
             WS_TABSTOP.0,
-            [308, 358, 70, 18],
+            [300, 282, 74, 22],
             "Cancelar",
         ),
     ];
@@ -730,7 +785,7 @@ fn template() -> Vec<u32> {
             | DS_CENTER as u32,
     );
     dword(&mut out, 0);
-    out.extend([items.len() as u16, 0, 0, 390, 386, 0, 0]);
+    out.extend([items.len() as u16, 0, 0, 390, 316, 0, 0]);
     text(&mut out, "Nunvi · Ajustes");
     out.push(10);
     text(&mut out, "Segoe UI");
@@ -937,6 +992,23 @@ pub fn render(path: &Path) -> Result<()> {
             assert!(!IsWindowVisible(hwnd).as_bool());
             surface.save_bmp(path)?;
             if path.file_name() == Some(std::ffi::OsStr::new("settings.bmp")) {
+                for (index, name) in ["appearance", "usage", "system"].iter().enumerate() {
+                    category(hwnd, index);
+                    for (page, ids) in PAGES.iter().enumerate() {
+                        for id in *ids {
+                            let control = GetDlgItem(Some(hwnd), *id)?;
+                            assert_eq!(
+                                GetWindowLongW(control, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0,
+                                page == index
+                            );
+                        }
+                    }
+                    crate::dialog_theme::export(
+                        hwnd,
+                        &path.with_file_name(format!("settings-{name}.bmp")),
+                    )?;
+                }
+                category(hwnd, 0);
                 for value in 0..=3 {
                     context.initial.corner_rounding = value;
                     corner_label(hwnd, value);

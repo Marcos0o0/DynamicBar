@@ -49,15 +49,11 @@ impl Dock {
         let compact = match self {
             Self::Top => (size.width(occupied) as f32, 40.0),
             Self::Left | Self::Right => (
-                if occupied { 128.0 } else { 64.0 },
-                if occupied {
-                    match size {
-                        CompactSize::Small => 200.0,
-                        CompactSize::Medium => 216.0,
-                        CompactSize::Large => 232.0,
-                    }
-                } else {
-                    size.width(false).max(112) as f32
+                64.0,
+                match size {
+                    CompactSize::Small => 104.0,
+                    CompactSize::Medium => 112.0,
+                    CompactSize::Large => 120.0,
                 },
             ),
         };
@@ -65,6 +61,25 @@ impl Dock {
             compact.0 + (584.0 - compact.0) * p,
             compact.1 + (352.0 - compact.1) * p,
         )
+    }
+
+    pub fn reveal_hit(self, bounds: Bounds, cursor: (i32, i32), margin: i32) -> bool {
+        let (x, y) = (i64::from(cursor.0), i64::from(cursor.1));
+        let (left, top) = (i64::from(bounds.x), i64::from(bounds.y));
+        let (right, bottom) = (
+            left + i64::from(bounds.width),
+            top + i64::from(bounds.height),
+        );
+        let margin = i64::from(margin.max(1));
+        x >= left
+            && x < right
+            && y >= top
+            && y < bottom
+            && match self {
+                Self::Top => y < top + margin,
+                Self::Left => x < left + margin,
+                Self::Right => x >= right - margin,
+            }
     }
 
     pub fn place(

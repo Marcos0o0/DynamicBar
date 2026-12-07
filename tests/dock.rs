@@ -77,20 +77,17 @@ fn moving_an_attached_bar_vertically_does_not_undock_it() {
 #[test]
 fn compact_sides_expand_inward_without_rotating_the_full_panel() {
     for (size, occupied, height) in [
-        (CompactSize::Small, false, 156.0),
-        (CompactSize::Medium, false, 176.0),
-        (CompactSize::Large, true, 232.0),
+        (CompactSize::Small, false, 104.0),
+        (CompactSize::Medium, false, 112.0),
+        (CompactSize::Large, true, 120.0),
     ] {
         for dock in [Dock::Left, Dock::Right] {
-            assert_eq!(
-                dock.size(occupied, size, 0.0),
-                (if occupied { 128.0 } else { 64.0 }, height)
-            );
+            assert_eq!(dock.size(occupied, size, 0.0), (64.0, height));
             assert_eq!(dock.size(occupied, size, 1.0), (584.0, 352.0));
             for p in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, 0.5, 2.0] {
                 let (w, h) = dock.size(occupied, size, p);
                 assert!(w.is_finite() && h.is_finite());
-                assert!((64.0..=584.0).contains(&w) && (112.0..=352.0).contains(&h));
+                assert!((64.0..=584.0).contains(&w) && (104.0..=352.0).contains(&h));
             }
         }
     }
@@ -265,4 +262,30 @@ fn dragging_near_edges_prefers_the_top_corner_and_nearest_side() {
     assert_eq!(near_edge(work, (50, -400), 24), Some(Dock::Right));
     assert_eq!(near_edge(work, (-960, -400), 24), None);
     assert_eq!(near_edge(work, (-1921, -400), -1), Some(Dock::Left));
+}
+
+#[test]
+fn side_icon_rail_keeps_its_size_when_music_starts_or_stops() {
+    for dock in [Dock::Left, Dock::Right] {
+        for size in [CompactSize::Small, CompactSize::Medium, CompactSize::Large] {
+            assert_eq!(dock.size(false, size, 0.0), dock.size(true, size, 0.0));
+        }
+    }
+}
+
+#[test]
+fn hidden_rail_only_reveals_at_its_own_edge() {
+    let b = Bounds {
+        x: -100,
+        y: 200,
+        width: 64,
+        height: 112,
+    };
+    assert!(Dock::Left.reveal_hit(b, (-100, 250), 4));
+    assert!(!Dock::Left.reveal_hit(b, (-95, 250), 4));
+    assert!(Dock::Right.reveal_hit(b, (-37, 250), 4));
+    assert!(!Dock::Right.reveal_hit(b, (-50, 250), 4));
+    assert!(Dock::Top.reveal_hit(b, (-70, 200), 4));
+    assert!(!Dock::Top.reveal_hit(b, (-70, 210), 4));
+    assert!(!Dock::Left.reveal_hit(b, (-100, 312), 4));
 }

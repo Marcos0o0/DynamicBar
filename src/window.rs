@@ -303,6 +303,8 @@ struct App {
     fullscreen_hidden: bool,
     snooze: dynamicbar_native_preview::snooze::Snooze,
     visibility_timer: bool,
+    auto_hidden: bool,
+    auto_hide_since: Option<Instant>,
     tray: Option<Tray>,
     taskbar_created: u32,
     worker: Option<Worker>,
@@ -455,6 +457,8 @@ impl App {
             fullscreen_hidden: false,
             snooze: Default::default(),
             visibility_timer: false,
+            auto_hidden: false,
+            auto_hide_since: None,
             tray,
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             worker,
@@ -1337,7 +1341,7 @@ impl App {
             bounds.height,
             dpi,
             dock != Dock::Top,
-            !full && notice_count > 0,
+            !full && (notice_count > 0 || dock != Dock::Top),
         );
         self.full = full;
         self.layout = Some((bounds, dpi));
@@ -1432,13 +1436,21 @@ impl App {
     }
 
     fn configure_visibility(&mut self) {
-        if self.preferences.hide_fullscreen && !self.visibility_timer {
-            self.visibility_timer =
-                unsafe { SetTimer(Some(self.hwnd), VISIBILITY_TIMER, 750, None) } != 0;
-        } else if !self.preferences.hide_fullscreen && self.visibility_timer {
+        let enabled = self.preferences.hide_fullscreen || self.preferences.auto_hide;
+        if enabled {
+            self.visibility_timer = unsafe {
+                SetTimer(
+                    Some(self.hwnd),
+                    VISIBILITY_TIMER,
+                    if self.preferences.auto_hide { 100 } else { 750 },
+                    None,
+                )
+            } != 0;
+        } else if self.visibility_timer {
             let _ = unsafe { KillTimer(Some(self.hwnd), VISIBILITY_TIMER) };
             self.visibility_timer = false;
         }
+        self.auto_hide_since = None;
         self.refresh_visibility();
     }
 
@@ -1451,10 +1463,58 @@ impl App {
             self.set_suppressed(true);
             return;
         }
-        if !self.preferences.hide_fullscreen || !self.visibility_timer {
+        if self.preferences.hide_fullscreen
+            && crate::window_visibility::fullscreen(self.hwnd, self.monitor) == Some(true)
+        {
+            self.auto_hidden = false;
+            self.set_suppressed(true);
+            return;
+        }
+        let protected = self.pinned
+            || self.menu_active
+            || self.position_drag.is_some()
+            || !unsafe { IsWindowEnabled(self.hwnd) }.as_bool()
+            || !unsafe { GetCapture() }.0.is_null();
+        if !self.preferences.auto_hide || protected {
+            self.auto_hidden = false;
+            self.auto_hide_since = None;
             self.set_suppressed(false);
-        } else if let Some(hidden) = crate::window_visibility::fullscreen(self.hwnd, self.monitor) {
-            self.set_suppressed(hidden);
+            return;
+        }
+        let mut cursor = POINT::default();
+        if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+            return;
+        }
+        let Some((bounds, dpi)) = self.layout else {
+            return;
+        };
+        if self.auto_hidden {
+            if self
+                .current_dock()
+                .reveal_hit(bounds, (cursor.x, cursor.y), scale(4, dpi))
+            {
+                self.auto_hidden = false;
+                self.auto_hide_since = None;
+                self.set_suppressed(false);
+                self.hovered();
+            }
+        } else {
+            if self.fullscreen_hidden {
+                self.set_suppressed(false);
+            }
+            let inside = cursor.x >= bounds.x
+                && cursor.x < bounds.x.saturating_add(bounds.width)
+                && cursor.y >= bounds.y
+                && cursor.y < bounds.y.saturating_add(bounds.height);
+            if inside || self.target > 0.0 || self.motion.progress > 0.0 {
+                self.auto_hide_since = None;
+            } else {
+                let since = self.auto_hide_since.get_or_insert_with(Instant::now);
+                if since.elapsed().as_millis() >= 650 {
+                    self.auto_hidden = true;
+                    self.set_suppressed(true);
+                }
+            }
         }
     }
 
@@ -1988,6 +2048,8 @@ impl App {
         }
     }
     fn open(&mut self, animate: bool) {
+        self.auto_hidden = false;
+        self.auto_hide_since = None;
         self.snooze.cancel();
         let _ = unsafe { KillTimer(Some(self.hwnd), SNOOZE_TIMER) };
         self.set_suppressed(false);
@@ -5299,7 +5361,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             WM_LBUTTONUP if !app.pinned => {
                 let (unread,preview,_)=crate::notification_ui::summary();
                 let notice_hit=app.layout.is_some_and(|(b,dpi)| (l.0&0xffff)as i32>b.width-scale(60,dpi) && ((l.0>>16)&0xffff)as i32>=if app.current_dock()==Dock::Top {scale(20,dpi)}else{b.height-scale(55,dpi)});
-                if preview.is_some() || unread>0 && notice_hit {
+                if preview.is_some() || (unread>0 || app.current_dock()!=Dock::Top) && notice_hit {
                     let _=unsafe{PostMessageW(Some(hwnd),NOTICES_OPEN,WPARAM(0),LPARAM(0))};
                     return true;
                 }

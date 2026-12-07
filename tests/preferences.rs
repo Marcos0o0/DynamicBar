@@ -355,3 +355,23 @@ fn corner_rounding_survives_saving_with_capture_opt_out() {
     assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn auto_hide_is_opt_in_and_survives_saving_other_choices() {
+    let root = fixture();
+    assert!(!Preferences::default().auto_hide);
+    let value = Preferences {
+        auto_hide: true,
+        corner_rounding: 3,
+        ..Preferences::default()
+    };
+    value.save(&root).unwrap();
+    assert_eq!(Preferences::load(&root).unwrap(), value);
+    let next = Preferences {
+        lyrics_enabled: false,
+        ..value
+    };
+    next.save(&root).unwrap();
+    assert_eq!(Preferences::load(&root).unwrap(), next);
+    fs::remove_dir_all(root).unwrap();
+}

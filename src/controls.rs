@@ -120,7 +120,7 @@ impl Controls {
                     bottom: height,
                 };
                 tool.lpszText = windows::core::PWSTR(
-                    w!("Notificaciones pendientes. Haz clic en la campana para verlas.")
+                    w!("Notificaciones. Haz clic en la campana para verlas.")
                         .0
                         .cast_mut(),
                 );

@@ -564,12 +564,6 @@ pub fn paint_control_alpha(dc: HDC, area: RECT, style: ControlStyle, opacity: u8
     })
 }
 
-struct SideLyric {
-    text: String,
-    width: f32,
-    height: f32,
-    layout: IDWriteTextLayout,
-}
 struct CompactLine {
     generation: u64,
     text: String,
@@ -581,7 +575,6 @@ struct CompactLine {
 pub struct Renderer {
     notice_logo: Option<(Arc<Cover>, ID2D1Bitmap)>,
     corner_rounding: u8,
-    side_lyric: std::cell::RefCell<Option<SideLyric>>,
     compact_motion: bool,
     compact_line: std::cell::RefCell<Option<CompactLine>>,
     mixer: bool,
@@ -897,7 +890,6 @@ impl Renderer {
             Ok(Self {
                 corner_rounding: 0,
                 notice_logo: None,
-                side_lyric: Default::default(),
                 compact_motion: false,
                 compact_line: Default::default(),
                 mixer: false,
@@ -1288,7 +1280,10 @@ impl Renderer {
                 }
             }
         }
-        if frame.reminder_count > 0 && (!frame.full || w < 560.0) {
+        if frame.reminder_count > 0
+            && (frame.full || self.dock == Dock::Top)
+            && (!frame.full || w < 560.0)
+        {
             self.brush(0xf5bc70, 1.0);
             self.circle(w - if frame.full { 112.0 } else { 25.0 }, 20.0, 3.0);
         }
@@ -1309,9 +1304,17 @@ impl Renderer {
             let y = if self.dock == Dock::Top {
                 29.0
             } else {
-                h - 40.0
+                h - 28.0
             };
-            self.bell(w - 45.0, y, 11.0);
+            self.bell(
+                if self.dock == Dock::Top {
+                    w - 45.0
+                } else {
+                    w / 2.0 - 9.0
+                },
+                y,
+                11.0,
+            );
             self.text(
                 &if frame.notification_count > 9 {
                     "9+".into()
@@ -1363,150 +1366,13 @@ impl Renderer {
 
     fn compact_side(&self, frame: &Frame<'_>, width: f32, height: f32) {
         let center = width / 2.0;
-        let left = 12.0;
-        let right = width - 12.0;
-        let note = |heading: &str, value: &str, ink: u32| {
-            let top = (height / 2.0 - 25.0).max(16.0);
-            self.text(
-                heading,
-                rect(left, top, right, top + 20.0),
-                &self.centered_small,
-                ink,
-            );
-            self.text(
-                value,
-                rect(left, top + 23.0, right, top + 46.0),
-                &self.centered_label,
-                INK,
-            );
-        };
-        if let Some((app, title)) = frame.notification_preview {
+        if frame.data.track.is_some() {
+            self.art(center - 20.0, 14.0, 40.0, frame.demo);
+        } else if frame.notification_preview.is_some() {
             self.notice_icon(center - 16.0, 18.0, 32.0);
-            note(app, title, 0xa2c8e5);
-            return;
         }
-        if let Some(alert) = frame.reminder_alert {
-            note("Recordatorio", alert, 0xf5bc70);
-            return;
-        }
-        if self.update_notice
-            && let Some(version) = &self.update_available
-        {
-            note("Actualizar", version, 0xb6d8c4);
-            return;
-        }
-        if frame.volume_hud {
-            let value = frame
-                .data
-                .volume
-                .map_or_else(|| "—".to_owned(), |v| format!("{v} %"));
-            note(
-                if frame.data.muted == Some(true) {
-                    "Silencio"
-                } else {
-                    "Volumen"
-                },
-                &value,
-                MUTED,
-            );
-            self.rule(18.0, height - 30.0, width - 18.0, 3.0, DIM);
-            if let Some(value) = frame.data.volume {
-                self.rule(
-                    18.0,
-                    height - 30.0,
-                    18.0 + (width - 36.0).max(0.0) * f32::from(value) / 100.0,
-                    3.0,
-                    ACCENT,
-                );
-            }
-            return;
-        }
-        if let Some(copy) = frame.copy_feedback {
-            let (kind, state) = copy.label().split_once(' ').unwrap_or((copy.label(), ""));
-            note(kind, state, 0xb6d8c4);
-            return;
-        }
-        if let Some(label) = frame.countdown_label
-            && !frame.concentration
-            && (frame.countdown_notice || frame.data.track.is_none())
-        {
-            let (kind, value) = label.split_once(" · ").unwrap_or(("Tiempo", label));
-            note(kind, value, 0xf5bc70);
-            return;
-        }
-        if let Some(track) = &frame.data.track {
-            self.art(center - 24.0, 16.0, 48.0, frame.demo);
-            if let Some(line) = frame.lyric_line {
-                let mut cache = self.side_lyric.borrow_mut();
-                let content_height = (height - 118.0).max(50.0);
-                if !cache.as_ref().is_some_and(|c| {
-                    c.text == line && c.width == right - left && c.height == content_height
-                }) {
-                    let layout = (|| -> Result<IDWriteTextLayout> {
-                        unsafe {
-                            let font = format(&self.writer, 14.0, DWRITE_FONT_WEIGHT_MEDIUM)?;
-                            font.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
-                            font.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-                            let text: Vec<_> = line.encode_utf16().collect();
-                            self.writer.CreateTextLayout(
-                                &text,
-                                &font,
-                                right - left,
-                                (height - 118.0).max(50.0),
-                            )
-                        }
-                    })();
-                    *cache = layout.ok().map(|layout| SideLyric {
-                        text: line.into(),
-                        width: right - left,
-                        height: content_height,
-                        layout,
-                    });
-                }
-                if let Some(cached) = cache.as_ref() {
-                    self.brush(INK, 1.0);
-                    unsafe {
-                        self.canvas.DrawTextLayout(
-                            windows_numerics::Vector2 { X: left, Y: 72.0 },
-                            &cached.layout,
-                            &self.brush,
-                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                        );
-                    }
-                }
-            } else {
-                self.text(
-                    &track.title,
-                    rect(left, 72.0, right, 106.0),
-                    &self.centered_label,
-                    INK,
-                );
-                self.text(
-                    &track.artist,
-                    rect(left, 108.0, right, 128.0),
-                    &self.centered_small,
-                    MUTED,
-                );
-            }
-            if frame.concentration {
-                self.moon(center, height - 39.0);
-            } else {
-                self.play_state(center, height - 39.0, track.playing);
-            }
-            self.progress(track, 18.0, height - 17.0, width - 18.0);
-        } else {
-            if frame.concentration {
-                self.moon(center, 32.0);
-            } else {
-                self.brush(MUTED, 1.0);
-                self.circle(center, 30.0, 3.0);
-            }
-            self.text(
-                frame.clock,
-                rect(6.0, height / 2.0 - 14.0, width - 6.0, height / 2.0 + 14.0),
-                &self.centered_label,
-                INK,
-            );
+        if frame.notification_count == 0 {
+            self.bell(center, height - 28.0, 12.0);
         }
     }
 
@@ -1704,7 +1570,7 @@ impl Renderer {
                     &self.small,
                     MUTED,
                 );
-                self.progress(track, width - 116.0, 56.0, width - 40.0);
+                self.progress(track, width - 116.0, 56.0, width - 28.0);
             }
         } else {
             // Center the entire icon + 12 DIP gap + fixed clock field within the shoulders.
@@ -1728,7 +1594,7 @@ impl Renderer {
                 self.rule(15.0, 43.0, width - 15.0, 1.0, DIM);
                 self.text(
                     "Música y tareas",
-                    rect(40.0, 46.0, width - 40.0, 70.0),
+                    rect(40.0, 46.0, width - 28.0, 70.0),
                     &self.small,
                     MUTED,
                 );
@@ -1763,7 +1629,7 @@ impl Renderer {
                 };
                 self.text(
                     label,
-                    rect(40.0, 76.0, width - 40.0, 104.0),
+                    rect(40.0, 76.0, width - 28.0, 104.0),
                     &self.heading,
                     INK,
                 );
@@ -1787,7 +1653,7 @@ impl Renderer {
                 };
                 self.text(
                     state,
-                    rect(40.0, 168.0, width - 40.0, 190.0),
+                    rect(40.0, 168.0, width - 28.0, 190.0),
                     &self.small,
                     MUTED,
                 );
@@ -1796,13 +1662,13 @@ impl Renderer {
             View::System => {
                 self.text(
                     "Equipo",
-                    rect(40.0, 76.0, width - 40.0, 104.0),
+                    rect(40.0, 76.0, width - 28.0, 104.0),
                     &self.heading,
                     INK,
                 );
                 self.text(
                     "Uso del sistema · se actualiza mientras lo ves",
-                    rect(40.0, 108.0, width - 40.0, 132.0),
+                    rect(40.0, 108.0, width - 28.0, 132.0),
                     &self.small,
                     MUTED,
                 );
@@ -1824,7 +1690,7 @@ impl Renderer {
                 );
                 self.text(
                     "Memoria RAM",
-                    rect(right, 158.0, width - 40.0, 182.0),
+                    rect(right, 158.0, width - 28.0, 182.0),
                     &self.label,
                     MUTED,
                 );
@@ -1834,7 +1700,7 @@ impl Renderer {
                 );
                 self.text(
                     &memory,
-                    rect(right, 192.0, width - 40.0, 234.0),
+                    rect(right, 192.0, width - 28.0, 234.0),
                     &self.time_heading,
                     INK,
                 );
@@ -1845,7 +1711,7 @@ impl Renderer {
                             sample.memory_used_bytes as f64 / 1073741824.0,
                             sample.memory_total_bytes as f64 / 1073741824.0
                         ),
-                        rect(right, 246.0, width - 40.0, 274.0),
+                        rect(right, 246.0, width - 28.0, 274.0),
                         &self.small,
                         MUTED,
                     );
@@ -1870,7 +1736,7 @@ impl Renderer {
                     INK,
                 );
                 self.input_surface(
-                    rect(40.0, 124.0, width - 40.0, 258.0),
+                    rect(40.0, 124.0, width - 28.0, 258.0),
                     12.0,
                     frame.field_focus == crate::shelf_ui::INPUT,
                 );
@@ -1878,7 +1744,7 @@ impl Renderer {
             }
             if frame.shelf_searching {
                 self.input_surface(
-                    rect(88.0, 76.0, width - 40.0, 109.0),
+                    rect(88.0, 76.0, width - 28.0, 109.0),
                     10.0,
                     frame.field_focus == crate::shelf_ui::SEARCH_INPUT,
                 );
@@ -1975,7 +1841,7 @@ impl Renderer {
                 );
                 self.text(
                     &format_media_time(duration),
-                    rect(width - 78.0, 274.0, width - 40.0, 294.0),
+                    rect(width - 78.0, 274.0, width - 28.0, 294.0),
                     &self.small,
                     MUTED,
                 );

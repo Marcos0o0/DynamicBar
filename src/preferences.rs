@@ -92,6 +92,7 @@ impl CompactSize {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preferences {
+    pub auto_hide: bool,
     pub volume_wheel: bool,
     pub glow_motion: bool,
     pub hide_fullscreen: bool,
@@ -109,6 +110,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            auto_hide: false,
             volume_wheel: true,
             glow_motion: true,
             hide_fullscreen: false,
@@ -158,7 +160,7 @@ impl Preferences {
             || bytes[8] & !127 != 0
             || (bytes[8] >> 4) & 3 == 3
             || appearance && bytes[9] & !15 != 0
-            || current && bytes[9] & !63 != 0
+            || current && bytes[9] & !127 != 0
             || current && bytes[10] > 7
         {
             return Err(io::Error::new(
@@ -167,6 +169,7 @@ impl Preferences {
             ));
         }
         Ok(Self {
+            auto_hide: current && bytes[9] & 64 != 0,
             volume_wheel: bytes[8] & 1 != 0,
             glow_motion: bytes[8] & 2 != 0,
             hide_fullscreen: bytes[8] & 4 != 0,
@@ -218,7 +221,8 @@ impl Preferences {
             file.write_all(&[(self.accent as u8)
                 | (u8::from(!self.glow_visible) << 2)
                 | (u8::from(self.reduce_motion) << 3)
-                | (self.corner_rounding.min(3) << 4)])?;
+                | (self.corner_rounding.min(3) << 4)
+                | (u8::from(self.auto_hide) << 6)])?;
             file.write_all(&[u8::from(self.lyrics_enabled)
                 | (u8::from(!self.clipboard_enabled) << 1)
                 | (u8::from(!self.notifications_enabled) << 2)])?;
