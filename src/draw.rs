@@ -573,6 +573,7 @@ struct CompactLine {
     started: std::time::Instant,
 }
 pub struct Renderer {
+    weather: Option<dynamicbar_native_preview::weather::Reading>,
     notice_logo: Option<(Arc<Cover>, ID2D1Bitmap)>,
     corner_rounding: u8,
     compact_motion: bool,
@@ -652,6 +653,10 @@ impl Renderer {
         }
         self.update_notice = notice;
     }
+    pub fn set_weather(&mut self, value: Option<dynamicbar_native_preview::weather::Reading>) {
+        self.weather = value;
+    }
+
     pub fn set_dock(&mut self, dock: Dock) {
         self.dock = dock;
     }
@@ -889,6 +894,7 @@ impl Renderer {
             )?;
             Ok(Self {
                 corner_rounding: 0,
+                weather: None,
                 notice_logo: None,
                 compact_motion: false,
                 compact_line: Default::default(),
@@ -1572,6 +1578,30 @@ impl Renderer {
                 );
                 self.progress(track, width - 116.0, 56.0, width - 28.0);
             }
+        } else if let Some(weather) = self.weather.filter(|_| width >= 210.0) {
+            let left = ((width
+                - if frame.notification_count > 0 {
+                    40.0
+                } else {
+                    0.0
+                }
+                - 152.0)
+                / 2.0)
+                .max(20.0);
+            self.text(
+                frame.clock,
+                rect(left, 1.0, left + 64.0, 38.0),
+                &self.heading,
+                INK,
+            );
+            self.rule(left + 72.0, 12.0, left + 73.0, 16.0, DIM);
+            self.weather_icon(weather, left + 91.0, 20.0);
+            self.text(
+                &weather.label(),
+                rect(left + 110.0, 1.0, left + 152.0, 38.0),
+                &self.label,
+                INK,
+            );
         } else {
             // Center the entire icon + 12 DIP gap + fixed clock field within the shoulders.
             let clock_left = (width - 96.0) / 2.0;
@@ -1598,6 +1628,55 @@ impl Renderer {
                     &self.small,
                     MUTED,
                 );
+            }
+        }
+    }
+
+    fn weather_icon(&self, weather: dynamicbar_native_preview::weather::Reading, x: f32, y: f32) {
+        if weather.code <= 1 {
+            if !weather.day {
+                self.moon(x, y);
+                return;
+            }
+            self.brush(0xf0c989, 1.0);
+            self.circle(x, y, 4.0);
+            for n in 0..8 {
+                let angle = n as f32 * std::f32::consts::FRAC_PI_4;
+                let (dx, dy) = (angle.cos(), angle.sin());
+                unsafe {
+                    self.canvas.DrawLine(
+                        windows_numerics::Vector2 {
+                            X: x + dx * 7.0,
+                            Y: y + dy * 7.0,
+                        },
+                        windows_numerics::Vector2 {
+                            X: x + dx * 9.0,
+                            Y: y + dy * 9.0,
+                        },
+                        &self.brush,
+                        1.5,
+                        None,
+                    );
+                }
+            }
+        } else {
+            self.brush(0xc5cbd3, 1.0);
+            self.circle(x - 5.0, y, 4.5);
+            self.circle(x, y - 3.0, 6.0);
+            self.circle(x + 6.0, y, 4.0);
+            self.rule(x - 5.0, y, x + 7.0, 4.0, 0xc5cbd3);
+            if matches!(weather.code, 45 | 48) {
+                self.rule(x - 8.0, y + 7.0, x + 8.0, 1.5, 0xa6a8b2);
+                self.rule(x - 6.0, y + 10.0, x + 6.0, 1.5, 0xa6a8b2);
+            } else if matches!(weather.code, 71 | 73 | 75 | 77 | 85 | 86) {
+                self.brush(0xcbe4f0, 1.0);
+                for dx in [-5.0, 1.0, 7.0] {
+                    self.circle(x + dx, y + 8.0, 1.5);
+                }
+            } else if weather.code >= 51 {
+                self.rule(x - 5.0, y + 7.0, x - 3.0, 3.0, 0x93c4e5);
+                self.rule(x + 1.0, y + 7.0, x + 3.0, 3.0, 0x93c4e5);
+                self.rule(x + 6.0, y + 7.0, x + 8.0, 3.0, 0x93c4e5);
             }
         }
     }

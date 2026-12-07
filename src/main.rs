@@ -67,6 +67,8 @@ mod update_probe;
 #[cfg(windows)]
 mod updates;
 #[cfg(windows)]
+mod weather_provider;
+#[cfg(windows)]
 mod window;
 #[cfg(windows)]
 mod window_visibility;

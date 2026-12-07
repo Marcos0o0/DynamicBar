@@ -215,6 +215,9 @@ pub fn render(folder: &Path) -> Result<()> {
                     "compact-copy-image",
                     "compact-small-copy",
                     "compact-idle",
+                    "compact-weather-idle",
+                    "compact-weather-small-idle",
+                    "compact-weather-night-idle",
                     "compact-volume",
                     "compact-volume-idle",
                     "compact-volume-alert",
@@ -345,6 +348,14 @@ pub fn render(folder: &Path) -> Result<()> {
                         GWLP_USERDATA,
                         isize::from(data.track.as_ref().is_some_and(|track| track.playing)),
                     );
+                    renderer.set_weather(scene.contains("weather").then_some(
+                        dynamicbar_native_preview::weather::Reading {
+                            temperature: 18,
+                            code: if scene.contains("night") { 0 } else { 3 },
+                            day: !scene.contains("night"),
+                            observed: 1,
+                        },
+                    ));
                     let compact = scene.starts_with("compact");
                     let lyric = if scene == "compact-metadata" || scene.starts_with("music-lyrics-")
                     {
@@ -368,7 +379,8 @@ pub fn render(folder: &Path) -> Result<()> {
                                     || timer.phase
                                         != dynamicbar_native_preview::countdown::Phase::Idle
                                     || pending > 0
-                                    || scene.contains("copy"),
+                                    || scene.contains("copy")
+                                    || scene.contains("weather"),
                             ),
                             40,
                         )

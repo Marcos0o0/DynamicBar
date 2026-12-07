@@ -62,6 +62,7 @@ const CLASS: windows::core::PCWSTR = w!("DynamicBar.NativePreview.Capsule");
 const FRAME_TIMER: usize = 1;
 const HOVER_TIMER: usize = 2;
 const CLOCK_TIMER: usize = 3;
+const WEATHER_TIMER: usize = 42;
 const QUIT_TIMER: usize = 4;
 const PLAYHEAD_TIMER: usize = 5;
 const LYRIC_TIMER: usize = 6;
@@ -335,6 +336,7 @@ struct App {
     monitor: HMONITOR,
     dpi: u32,
     clock: String,
+    weather: crate::weather_provider::Client,
     playhead_timer: bool,
     shelf: ShelfUi,
     lyric_worker: Option<crate::lyrics_provider::Worker>,
@@ -498,6 +500,7 @@ impl App {
             monitor,
             dpi: unsafe { GetDpiForWindow(hwnd) }.max(96),
             clock: String::new(),
+            weather: crate::weather_provider::Client::new(profile),
             playhead_timer: false,
             shelf,
             lyric_worker: if options.demo {
@@ -890,6 +893,7 @@ impl App {
     }
 
     fn render(&mut self) -> Result<()> {
+        self.renderer.set_weather(self.weather.displayed());
         self.renderer.set_compact_motion(
             !self.reduce_motion
                 && self.motion.progress == 0.0
@@ -967,7 +971,8 @@ impl App {
                 || self.countdown.phase != dynamicbar_native_preview::countdown::Phase::Idle
                 || notice_count > 0
                 || copy_feedback.is_some()
-                || update_hint,
+                || update_hint
+                || self.weather.displayed().is_some(),
             self.preferences.compact_size,
             0.0,
         );
@@ -1873,6 +1878,21 @@ impl App {
             }
             let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
+    }
+
+    fn configure_weather(&mut self) {
+        if self.demo || !self.interactive {
+            return;
+        }
+        self.weather.reload();
+        unsafe {
+            if self.weather.enabled() {
+                SetTimer(Some(self.hwnd), WEATHER_TIMER, 60_000, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), WEATHER_TIMER);
+            }
+        }
+        self.weather.tick(self.hwnd);
     }
 
     fn clock(&mut self) {
@@ -4737,6 +4757,21 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         });
         return LRESULT(0);
     }
+    if message == crate::weather_provider::CHANGED
+        || message == crate::weather_provider::CONFIG_CHANGED
+    {
+        APP.with(|slot| {
+            if let Some(app) = slot.borrow_mut().as_mut() {
+                if message == crate::weather_provider::CONFIG_CHANGED {
+                    app.configure_weather();
+                } else {
+                    app.weather.tick(hwnd);
+                }
+                app.repaint();
+            }
+        });
+        return LRESULT(0);
+    }
     if message == NOTICES_OPEN {
         APP.with(|slot| {
             if let Some(app) = slot.borrow_mut().as_mut() {
@@ -5712,6 +5747,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         unsafe { SetTimer(Some(hwnd), POINTER_TIMER, 80, None); }
                     }
                 }
+                WEATHER_TIMER => {app.weather.tick(hwnd);app.repaint();},
                 CLOCK_TIMER => {
                     app.clock();
                     app.repaint();
@@ -6172,6 +6208,7 @@ pub fn run(options: Options) -> Result<()> {
         app.update_lyrics();
         app.update_reminders(true);
         app.clock();
+        app.configure_weather();
         app.configure_visibility();
         app.configure_capture();
         app.refresh_countdown();

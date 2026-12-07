@@ -3336,3 +3336,5 @@ authorization of the copyright holder.
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
+
+Optional weather data: Open-Meteo (https://open-meteo.com/), CC BY 4.0. Displayed temperature and weather-code icons derive from its current forecast data. City search uses Open-Meteo Geocoding; optional approximate IP city detection uses ipwho.is. No weather dataset or IP database is bundled.

@@ -34,6 +34,7 @@ const CORNERS: i32 = 929;
 const CORNER_PREVIEW: i32 = 930;
 const AUTO_HIDE: i32 = 931;
 const NOTICE_PRIVACY: i32 = 932;
+const WEATHER: i32 = 933;
 const CATEGORIES: [i32; 3] = [940, 941, 942];
 const PAGES: [&[i32]; 3] = [
     &[
@@ -47,6 +48,7 @@ const PAGES: [&[i32]; 3] = [
         SHOW_GLOW,
         GLOW,
         REDUCE,
+        WEATHER,
     ],
     &[
         AUTO_HIDE,
@@ -299,6 +301,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             SetWindowLongPtrW(hwnd, USER, l.0);
             let context = &*(l.0 as *const Context);
             corner_label(hwnd, context.initial.corner_rounding);
+            if let Ok(Some(config)) =
+                dynamicbar_native_preview::weather::Config::load(&context.directory)
+            {
+                let caption = if config.enabled {
+                    format!(
+                        "Clima: {}…",
+                        config.city.split('·').next().unwrap_or(&config.city).trim()
+                    )
+                } else {
+                    "Clima: desactivado…".into()
+                };
+                let text: Vec<_> = caption.encode_utf16().chain(Some(0)).collect();
+                let _ = SetDlgItemTextW(hwnd, WEATHER, PCWSTR(text.as_ptr()));
+            }
             if context.demo {
                 for id in [UPDATES, INSTALL, STARTUP] {
                     if let Ok(control) = GetDlgItem(Some(hwnd), id) {
@@ -530,6 +546,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             return 1;
         }
+        if message == WM_COMMAND && w.0 & 0xffff == WEATHER as usize {
+            if !(*context).demo
+                && crate::weather_provider::configure(hwnd, &(*context).directory).is_err()
+            {
+                status(hwnd, "No se pudo abrir la configuración del clima.");
+            }
+            return 1;
+        }
         if message == WM_COMMAND && w.0 & 0xffff == POSITION as usize {
             crate::window::choose_position(hwnd);
             return 1;
@@ -675,6 +699,13 @@ fn template() -> Vec<u32> {
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
             [16, 201, 350, 20],
             "Reducir movimiento",
+        ),
+        (
+            WEATHER,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [16, 228, 174, 20],
+            "Clima junto al reloj…",
         ),
         (
             AUTO_HIDE,

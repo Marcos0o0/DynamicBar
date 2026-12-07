@@ -30,3 +30,5 @@ pub mod state;
 pub mod update_watch;
 pub mod visual;
 pub mod volume;
+
+pub mod weather;
