@@ -1434,7 +1434,7 @@ impl Renderer {
             return;
         }
         if let Some((app, title)) = frame.notification_preview {
-            self.notice_icon(27.0, 7.0, 26.0);
+            self.notice_icon(27.0, 6.0, 28.0);
             self.text(app, rect(63.0, 2.0, width - 64.0, 20.0), &self.small, MUTED);
             self.text(
                 title,

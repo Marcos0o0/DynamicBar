@@ -149,3 +149,38 @@ pub fn cover_accent(pixels: &[u8]) -> u32 {
     }
     best.1
 }
+
+/// Frame local app logos by their visible alpha, keeping a small breathing margin.
+pub fn notification_icon(width: u32, height: u32, pixels: &[u8]) -> Option<(u32, Vec<u8>)> {
+    if width == 0
+        || height == 0
+        || width.max(height) > 512
+        || pixels.len() != (u64::from(width) * u64::from(height) * 4) as usize
+    {
+        return None;
+    }
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for y in 0..height {
+        for x in 0..width {
+            if pixels[((y * width + x) * 4 + 3) as usize] >= 8 {
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x + 1);
+                bottom = bottom.max(y + 1);
+            }
+        }
+    }
+    if right <= left || bottom <= top {
+        return None;
+    }
+    let (w, h) = (right - left, bottom - top);
+    let side = w.max(h) + 2 * w.max(h).div_ceil(10);
+    let (dx, dy) = ((side - w) / 2, (side - h) / 2);
+    let mut framed = vec![0; (side * side * 4) as usize];
+    for y in 0..h {
+        let from = (((top + y) * width + left) * 4) as usize;
+        let to = (((dy + y) * side + dx) * 4) as usize;
+        framed[to..to + w as usize * 4].copy_from_slice(&pixels[from..from + w as usize * 4]);
+    }
+    Some((side, framed))
+}

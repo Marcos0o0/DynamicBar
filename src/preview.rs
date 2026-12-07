@@ -243,6 +243,7 @@ pub fn render(folder: &Path) -> Result<()> {
                     "compact-quiet-timer",
                     "compact-notice-private",
                     "compact-notice-title",
+                    "compact-notice-logo",
                     "compact-notice-pending",
                     "compact-pomodoro-idle",
                     "compact-pomodoro-break-idle",
@@ -577,6 +578,29 @@ pub fn render(folder: &Path) -> Result<()> {
                         } else {
                             (scene == "compact-quiet-timer").then(|| "Tiempo cumplido".to_owned())
                         };
+                    renderer.set_notice_logo(if scene == "compact-notice-logo" {
+                        let mut pixels = vec![0u8; 128 * 128 * 4];
+                        for y in 56usize..72 {
+                            for x in 56usize..72 {
+                                let distance =
+                                    ((x as f32 - 63.5).powi(2) + (y as f32 - 63.5).powi(2)).sqrt();
+                                if (3.0..7.5).contains(&distance) {
+                                    pixels[(y * 128 + x) * 4..(y * 128 + x) * 4 + 4]
+                                        .copy_from_slice(&[235, 241, 244, 255]);
+                                }
+                            }
+                        }
+                        let (side, pixels) =
+                            dynamicbar_native_preview::visual::notification_icon(128, 128, &pixels)
+                                .unwrap();
+                        Some(Arc::new(Cover {
+                            width: side,
+                            height: side,
+                            pixels,
+                        }))
+                    } else {
+                        None
+                    });
                     let surface = renderer.paint(Frame {
                         view,
                         time: timer,
@@ -597,6 +621,9 @@ pub fn render(folder: &Path) -> Result<()> {
                         notification_preview: match scene {
                             "compact-notice-private" => {
                                 Some(("Correo de ejemplo", "Nueva notificación"))
+                            }
+                            "compact-notice-logo" => {
+                                Some(("App de ejemplo", "Icono con márgenes transparentes"))
                             }
                             "compact-notice-title" => {
                                 Some(("Correo de ejemplo", "Un aviso con contenido visible"))

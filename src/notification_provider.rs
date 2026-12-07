@@ -120,6 +120,19 @@ fn shell_logo(id: &str) -> Option<crate::media::Cover> {
     }
 }
 
+fn normalized_logo(cover: crate::media::Cover) -> Option<crate::media::Cover> {
+    let (side, pixels) = dynamicbar_native_preview::visual::notification_icon(
+        cover.width,
+        cover.height,
+        &cover.pixels,
+    )?;
+    Some(crate::media::Cover {
+        width: side,
+        height: side,
+        pixels,
+    })
+}
+
 fn remember_logo(id: &str, info: &windows::ApplicationModel::AppDisplayInfo, stop: &AtomicBool) {
     let cache = LOGOS.get_or_init(|| Mutex::new(VecDeque::new()));
     if cache.lock().unwrap().iter().any(|(key, _)| key == id) {
@@ -133,8 +146,8 @@ fn remember_logo(id: &str, info: &windows::ApplicationModel::AppDisplayInfo, sto
         let deadline = Instant::now() + Duration::from_millis(350);
         let timed_out = || stop.load(Ordering::Acquire) || Instant::now() >= deadline;
         let reference = info.GetLogo(Size {
-            Width: 48.0,
-            Height: 48.0,
+            Width: 128.0,
+            Height: 128.0,
         })?;
         let open = reference.OpenReadAsync()?;
         while open.Status()? == AsyncStatus::Started {
@@ -173,11 +186,12 @@ fn remember_logo(id: &str, info: &windows::ApplicationModel::AppDisplayInfo, sto
         crate::media::decode_cover(&bytes)
     })()
     .ok()
+    .and_then(normalized_logo)
     .or_else(|| {
         if stop.load(Ordering::Acquire) {
             None
         } else {
-            shell_logo(id)
+            shell_logo(id).and_then(normalized_logo)
         }
     })
     .map(Arc::new);

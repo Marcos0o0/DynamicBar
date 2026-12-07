@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Binary,[string]$ExpectedVersion='0.4.18')
+param([Parameter(Mandatory)][string]$Binary,[string]$ExpectedVersion='0.4.19')
 $ErrorActionPreference='Stop'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('dynamicbar-package-test-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($root) | Out-Null

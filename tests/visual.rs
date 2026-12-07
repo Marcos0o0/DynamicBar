@@ -135,3 +135,45 @@ fn artwork_sampling_does_not_alias_to_only_the_first_image_column() {
     }
     assert_eq!(cover_accent(&pixels), 0xf0aa50);
 }
+
+#[test]
+fn notification_icons_trim_transparent_space_without_stretching_the_logo() {
+    use dynamicbar_native_preview::visual::notification_icon;
+    let mut source = vec![0u8; 48 * 48 * 4];
+    for y in 20..28 {
+        for x in 21..27 {
+            source[(y * 48 + x) * 4..(y * 48 + x) * 4 + 4].copy_from_slice(&[30, 60, 90, 255]);
+        }
+    }
+    let (side, pixels) = notification_icon(48, 48, &source).unwrap();
+    assert_eq!(side, 10);
+    assert_eq!(
+        pixels
+            .iter()
+            .skip(3)
+            .step_by(4)
+            .filter(|a| **a == 255)
+            .count(),
+        48
+    );
+    assert_eq!(
+        &pixels[((side + 2) * 4) as usize..((side + 2) * 4 + 4) as usize],
+        &[30, 60, 90, 255]
+    );
+    assert!(pixels[..side as usize * 4].iter().all(|v| *v == 0));
+    assert!(notification_icon(48, 48, &vec![0; 48 * 48 * 4]).is_none());
+    assert!(notification_icon(48, 48, &source[..20]).is_none());
+    assert!(notification_icon(0, 48, &[]).is_none());
+    let opaque = vec![255; 16 * 8 * 4];
+    let (side, pixels) = notification_icon(16, 8, &opaque).unwrap();
+    assert_eq!(side, 20);
+    assert_eq!(
+        pixels
+            .iter()
+            .skip(3)
+            .step_by(4)
+            .filter(|a| **a == 255)
+            .count(),
+        128
+    );
+}
