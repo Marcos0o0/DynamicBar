@@ -99,6 +99,9 @@ impl EdgeHint {
         }
         Ok(())
     }
+    pub fn keep_above(&self) {
+        crate::window_visibility::keep_above(self.0);
+    }
     pub fn hide(&self) {
         let _ = unsafe { ShowWindow(self.0, SW_HIDE) };
     }

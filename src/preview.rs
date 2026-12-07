@@ -218,6 +218,9 @@ pub fn render(folder: &Path) -> Result<()> {
                     "compact-weather-idle",
                     "compact-weather-small-idle",
                     "compact-weather-night-idle",
+                    "compact-weather-notice-idle",
+                    "compact-weather-small-notice-idle",
+                    "compact-weather-cold-idle",
                     "compact-volume",
                     "compact-volume-idle",
                     "compact-volume-alert",
@@ -350,7 +353,7 @@ pub fn render(folder: &Path) -> Result<()> {
                     );
                     renderer.set_weather(scene.contains("weather").then_some(
                         dynamicbar_native_preview::weather::Reading {
-                            temperature: 18,
+                            temperature: if scene.contains("cold") { -25 } else { 18 },
                             code: if scene.contains("night") { 0 } else { 3 },
                             day: !scene.contains("night"),
                             observed: 1,

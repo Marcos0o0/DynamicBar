@@ -194,6 +194,7 @@ fn check(trace_motion: bool) -> windows::core::Result<()> {
     assert!(!demo.track.as_ref().unwrap().playing);
     assert_eq!(demo.volume, Some(62));
     frame_clock::check()?;
+    window_visibility::check()?;
     edge_hint::check()?;
     draw::check()?;
     draw::check_control_art()?;

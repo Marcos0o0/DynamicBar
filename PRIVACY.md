@@ -20,6 +20,6 @@ Abrir enlaces o archivos entrega esa acción a Windows y a la aplicación asocia
 
 ## Clima opcional
 
-Desde 0.4.14, abrir Ajustes → Apariencia → Clima consulta ipwho.is para sugerir una zona aproximada a partir de la IP de conexión; el servicio recibe esa IP. Antes de activar el clima se confirma o corrige la zona. Buscar una ciudad envía el texto a geocoding-api.open-meteo.com. No usamos GPS ni la ubicación precisa de Windows, y la IP no se guarda. La zona confirmada y sus coordenadas aproximadas se guardan localmente en weather.db. No se repite la detección al iniciar.
+Desde 0.4.14, abrir Ajustes → Clima consulta ipwho.is para sugerir una zona aproximada a partir de la IP de conexión; el servicio recibe esa IP. Antes de activar el clima se confirma o corrige la zona. Buscar una ciudad envía el texto a geocoding-api.open-meteo.com. No usamos GPS ni la ubicación precisa de Windows, y la IP no se guarda. La zona confirmada y sus coordenadas aproximadas se guardan localmente en weather.db. No se repite la detección al iniciar.
 
 Activar el clima permite consultar api.open-meteo.com con las coordenadas aproximadas (dos decimales), sin nombre ni cuenta, cada 20 minutos. Los proveedores también reciben los datos normales de HTTPS, incluida la IP de conexión. Desactivar detiene nuevas consultas y oculta el dato; una petición que ya haya salido puede terminar. La consulta inicial por IP también puede repetirse con Detectar zona. Datos de Open-Meteo, CC BY 4.0: https://open-meteo.com/ y https://open-meteo.com/en/terms.

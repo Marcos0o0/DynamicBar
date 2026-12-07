@@ -35,8 +35,9 @@ const CORNER_PREVIEW: i32 = 930;
 const AUTO_HIDE: i32 = 931;
 const NOTICE_PRIVACY: i32 = 932;
 const WEATHER: i32 = 933;
-const CATEGORIES: [i32; 3] = [940, 941, 942];
-const PAGES: [&[i32]; 3] = [
+const WEATHER_TOGGLE: i32 = 938;
+const CATEGORIES: [i32; 4] = [940, 941, 942, 943];
+const PAGES: [&[i32]; 4] = [
     &[
         917,
         SIZE_SMALL,
@@ -48,7 +49,6 @@ const PAGES: [&[i32]; 3] = [
         SHOW_GLOW,
         GLOW,
         REDUCE,
-        WEATHER,
     ],
     &[
         AUTO_HIDE,
@@ -62,6 +62,7 @@ const PAGES: [&[i32]; 3] = [
         927,
     ],
     &[910, UPDATES, INSTALL, STARTUP, PC_CONTROLS, POSITION],
+    &[WEATHER, WEATHER_TOGGLE, 934, 935, 936, 937],
 ];
 fn category(hwnd: HWND, selected: usize) {
     for (index, ids) in PAGES.iter().enumerate() {
@@ -80,6 +81,9 @@ fn category(hwnd: HWND, selected: usize) {
                 }
             }
         }
+    }
+    if selected == 3 {
+        refresh_weather(hwnd);
     }
 }
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
@@ -174,6 +178,86 @@ fn corner_label(hwnd: HWND, value: u8) {
         }
     }
 }
+pub fn refresh_weather(hwnd: HWND) {
+    unsafe {
+        let context = GetWindowLongPtrW(hwnd, USER) as *const Context;
+        let Some(context) = context.as_ref() else {
+            return;
+        };
+        let config = dynamicbar_native_preview::weather::Config::load(&context.directory)
+            .ok()
+            .flatten();
+        let known = config.as_ref().is_some_and(|c| c.city != "Sin configurar");
+        let active = config.as_ref().is_some_and(|c| c.enabled);
+        if let Ok(control) = GetDlgItem(Some(hwnd), WEATHER) {
+            let mut size = RECT {
+                left: 0,
+                top: 0,
+                right: if known { 230 } else { 358 },
+                bottom: 24,
+            };
+            let _ = MapDialogRect(hwnd, &mut size);
+            let _ = SetWindowPos(
+                control,
+                None,
+                0,
+                0,
+                size.right,
+                size.bottom,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        for (id, value) in [
+            (
+                936,
+                config.as_ref().filter(|_| known).map_or_else(
+                    || "Sin zona configurada".into(),
+                    |c| {
+                        format!(
+                            "{} · {}",
+                            if active { "Activo" } else { "Desactivado" },
+                            c.city
+                        )
+                    },
+                ),
+            ),
+            (
+                WEATHER,
+                if known {
+                    "Cambiar zona…".into()
+                } else {
+                    "Activar clima automáticamente…".into()
+                },
+            ),
+            (
+                WEATHER_TOGGLE,
+                if active {
+                    "Desactivar clima".into()
+                } else {
+                    "Activar clima".into()
+                },
+            ),
+        ] {
+            let text: Vec<_> = value.encode_utf16().chain(Some(0)).collect();
+            let _ = SetDlgItemTextW(hwnd, id, PCWSTR(text.as_ptr()));
+        }
+        if let Ok(control) = GetDlgItem(Some(hwnd), WEATHER_TOGGLE) {
+            let _ = ShowWindow(
+                control,
+                if known && checked(hwnd, CATEGORIES[3]) {
+                    SW_SHOWNA
+                } else {
+                    SW_HIDE
+                },
+            );
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                control,
+                known && !context.demo,
+            );
+        }
+    }
+}
+
 fn choose_accent(hwnd: HWND, current: Accent) -> Option<Accent> {
     unsafe {
         let control = GetDlgItem(Some(hwnd), ACCENT).ok()?;
@@ -301,22 +385,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             SetWindowLongPtrW(hwnd, USER, l.0);
             let context = &*(l.0 as *const Context);
             corner_label(hwnd, context.initial.corner_rounding);
-            if let Ok(Some(config)) =
-                dynamicbar_native_preview::weather::Config::load(&context.directory)
-            {
-                let caption = if config.enabled {
-                    format!(
-                        "Clima: {}…",
-                        config.city.split('·').next().unwrap_or(&config.city).trim()
-                    )
-                } else {
-                    "Clima: desactivado…".into()
-                };
-                let text: Vec<_> = caption.encode_utf16().chain(Some(0)).collect();
-                let _ = SetDlgItemTextW(hwnd, WEATHER, PCWSTR(text.as_ptr()));
-            }
+            refresh_weather(hwnd);
             if context.demo {
-                for id in [UPDATES, INSTALL, STARTUP] {
+                for id in [UPDATES, INSTALL, STARTUP, WEATHER, WEATHER_TOGGLE] {
                     if let Ok(control) = GetDlgItem(Some(hwnd), id) {
                         let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
                             control, false,
@@ -376,6 +447,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 }
                 let _ = SetDlgItemTextW(hwnd, UPDATES, windows::core::w!("Revisar actualización…"));
             }
+            return 1;
+        }
+        if message == crate::weather_provider::CONFIG_CHANGED {
+            refresh_weather(hwnd);
             return 1;
         }
         if message == WM_DESTROY {
@@ -546,6 +621,29 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             return 1;
         }
+        if message == WM_COMMAND && w.0 & 0xffff == WEATHER_TOGGLE as usize {
+            if !(*context).demo
+                && let Ok(Some(mut config)) =
+                    dynamicbar_native_preview::weather::Config::load(&(*context).directory)
+            {
+                config.enabled = !config.enabled;
+                if config.save(&(*context).directory).is_ok() {
+                    let _ = PostMessageW(
+                        Some(GetAncestor(hwnd, GA_ROOTOWNER)),
+                        crate::weather_provider::CONFIG_CHANGED,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                    refresh_weather(hwnd);
+                } else {
+                    status(
+                        hwnd,
+                        "No se pudo cambiar el clima. Se conserva la opción anterior.",
+                    );
+                }
+            }
+            return 1;
+        }
         if message == WM_COMMAND && w.0 & 0xffff == WEATHER as usize {
             if !(*context).demo
                 && crate::weather_provider::configure(hwnd, &(*context).directory).is_err()
@@ -613,22 +711,29 @@ fn template() -> Vec<u32> {
             CATEGORIES[0],
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32 | WS_GROUP.0,
-            [12, 12, 118, 22],
+            [12, 12, 87, 22],
             "Apariencia",
         ),
         (
             CATEGORIES[1],
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
-            [136, 12, 118, 22],
+            [105, 12, 87, 22],
             "Uso",
         ),
         (
             CATEGORIES[2],
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
-            [260, 12, 118, 22],
+            [198, 12, 87, 22],
             "Sistema",
+        ),
+        (
+            CATEGORIES[3],
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
+            [291, 12, 87, 22],
+            "Clima",
         ),
         (
             917,
@@ -704,8 +809,31 @@ fn template() -> Vec<u32> {
             WEATHER,
             "BUTTON",
             WS_TABSTOP.0,
-            [16, 228, 174, 20],
-            "Clima junto al reloj…",
+            [16, 132, 230, 24],
+            "Activar clima automáticamente…",
+        ),
+        (934, "STATIC", 0, [16, 49, 358, 14], "Clima junto a la hora"),
+        (
+            935,
+            "STATIC",
+            0,
+            [16, 70, 358, 14],
+            "Aparece cuando no hay música.",
+        ),
+        (936, "STATIC", 0, [16, 94, 358, 28], "Sin zona configurada"),
+        (
+            WEATHER_TOGGLE,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [256, 132, 118, 24],
+            "Desactivar clima",
+        ),
+        (
+            937,
+            "STATIC",
+            0,
+            [16, 175, 358, 36],
+            "La zona se detecta automáticamente. Confírmala una vez; puedes corregirla.",
         ),
         (
             AUTO_HIDE,
@@ -999,11 +1127,49 @@ pub fn check() -> Result<()> {
             assert_eq!(context.result, None);
             assert_eq!(Preferences::load(&root)?, saved);
             let _ = DestroyWindow(cancelled);
+            let weather = dynamicbar_native_preview::weather::Config::parse(
+                "NUNVIWEATHER1\n1\nTemuco\n-38.74\n-72.59",
+            )
+            .unwrap();
+            weather.save(&root)?;
+            context.demo = false;
+            let climate = CreateDialogIndirectParamW(
+                Some(HINSTANCE(GetModuleHandleW(None)?.0)),
+                template.as_ptr().cast(),
+                None,
+                Some(procedure),
+                LPARAM(&mut context as *mut Context as isize),
+            )?;
+            category(climate, 3);
+            for enabled in [false, true] {
+                SendMessageW(
+                    climate,
+                    WM_COMMAND,
+                    Some(WPARAM(WEATHER_TOGGLE as usize)),
+                    None,
+                );
+                let actual = dynamicbar_native_preview::weather::Config::load(&root)?.unwrap();
+                assert_eq!(actual.enabled, enabled);
+                assert_eq!(actual.city, "Temuco");
+            }
+            assert!(!IsWindowVisible(climate).as_bool());
+            let mut message = MSG::default();
+            while PeekMessageW(
+                &mut message,
+                Some(climate),
+                crate::weather_provider::CONFIG_CHANGED,
+                crate::weather_provider::CONFIG_CHANGED,
+                PM_REMOVE,
+            )
+            .as_bool()
+            {}
+            let _ = DestroyWindow(climate);
             Ok(())
         })();
         let _ = DestroyWindow(hwnd);
         assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
         let _ = std::fs::remove_file(root.join("preferences.db"));
+        let _ = std::fs::remove_file(root.join("weather.db"));
         let _ = std::fs::remove_dir(root);
         result
     }
@@ -1054,7 +1220,10 @@ pub fn render(path: &Path) -> Result<()> {
             assert!(!IsWindowVisible(hwnd).as_bool());
             surface.save_bmp(path)?;
             if path.file_name() == Some(std::ffi::OsStr::new("settings.bmp")) {
-                for (index, name) in ["appearance", "usage", "system"].iter().enumerate() {
+                for (index, name) in ["appearance", "usage", "system", "weather"]
+                    .iter()
+                    .enumerate()
+                {
                     category(hwnd, index);
                     for (page, ids) in PAGES.iter().enumerate() {
                         for id in *ids {
@@ -1062,6 +1231,13 @@ pub fn render(path: &Path) -> Result<()> {
                             assert_eq!(
                                 GetWindowLongW(control, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0,
                                 page == index
+                                    && (*id != WEATHER_TOGGLE
+                                        || dynamicbar_native_preview::weather::Config::load(
+                                            &context.directory
+                                        )
+                                        .ok()
+                                        .flatten()
+                                        .is_some_and(|c| c.city != "Sin configurar"))
                             );
                         }
                     }

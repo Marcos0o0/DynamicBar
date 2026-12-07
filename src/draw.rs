@@ -595,6 +595,7 @@ pub struct Renderer {
     centered_label: IDWriteTextFormat,
     copy_text_widths: [f32; 2],
     heading: IDWriteTextFormat,
+    compact_status: IDWriteTextFormat,
     track_heading: IDWriteTextFormat,
     time_heading: IDWriteTextFormat,
     tint: u32,
@@ -861,6 +862,7 @@ impl Renderer {
                 copy_width(dynamicbar_native_preview::feedback::CopyKind::Image)?,
             ];
             let heading = format(&writer, 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+            let compact_status = format(&writer, 20.0, DWRITE_FONT_WEIGHT_MEDIUM)?;
             let track_heading = format(&writer, 20.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
             let time_heading = format(&writer, 36.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
             time_heading.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
@@ -915,6 +917,7 @@ impl Renderer {
                 centered_label,
                 copy_text_widths,
                 heading,
+                compact_status,
                 track_heading,
                 time_heading,
                 tint: BACK,
@@ -1579,32 +1582,45 @@ impl Renderer {
                 self.progress(track, width - 116.0, 56.0, width - 28.0);
             }
         } else if let Some(weather) = self.weather.filter(|_| width >= 210.0) {
-            let left = ((width
+            let temperature = weather.label();
+            let clock_width = self.status_width(frame.clock);
+            let temperature_width = self.status_width(&temperature);
+            let group_width = clock_width + 52.0 + temperature_width;
+            let available = width
                 - if frame.notification_count > 0 {
-                    40.0
+                    42.0
                 } else {
                     0.0
-                }
-                - 152.0)
-                / 2.0)
-                .max(20.0);
+                };
+            let left = ((available - group_width) / 2.0).round().max(20.0);
             self.text(
                 frame.clock,
-                rect(left, 1.0, left + 64.0, 38.0),
-                &self.heading,
+                rect(left, 2.0, left + clock_width + 2.0, 38.0),
+                &self.compact_status,
                 INK,
             );
-            self.rule(left + 72.0, 12.0, left + 73.0, 16.0, DIM);
-            self.weather_icon(weather, left + 91.0, 20.0);
+            self.rule(
+                left + clock_width + 13.0,
+                12.0,
+                left + clock_width + 14.0,
+                16.0,
+                DIM,
+            );
+            self.weather_icon(weather, left + clock_width + 33.0, 20.0);
             self.text(
-                &weather.label(),
-                rect(left + 110.0, 1.0, left + 152.0, 38.0),
-                &self.label,
+                &temperature,
+                rect(
+                    left + clock_width + 52.0,
+                    2.0,
+                    left + group_width + 2.0,
+                    38.0,
+                ),
+                &self.compact_status,
                 INK,
             );
         } else {
-            // Center the entire icon + 12 DIP gap + fixed clock field within the shoulders.
-            let clock_left = (width - 96.0) / 2.0;
+            let clock_width = self.status_width(frame.clock);
+            let clock_left = (width - clock_width - 32.0) / 2.0;
             if frame.concentration {
                 self.moon(clock_left + 10.0, 20.0);
             } else {
@@ -1616,8 +1632,13 @@ impl Renderer {
             }
             self.text(
                 frame.clock,
-                rect(clock_left + 32.0, 1.0, clock_left + 96.0, 38.0),
-                &self.heading,
+                rect(
+                    clock_left + 32.0,
+                    1.0,
+                    clock_left + 32.0 + clock_width + 2.0,
+                    38.0,
+                ),
+                &self.compact_status,
                 INK,
             );
             if height > 65.0 {
@@ -1629,6 +1650,17 @@ impl Renderer {
                     MUTED,
                 );
             }
+        }
+    }
+
+    fn status_width(&self, value: &str) -> f32 {
+        let text: Vec<_> = value.encode_utf16().collect();
+        unsafe {
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            self.writer
+                .CreateTextLayout(&text, &self.compact_status, 200.0, 40.0)
+                .and_then(|layout| layout.GetMetrics(&mut metrics))
+                .map_or(64.0, |_| metrics.widthIncludingTrailingWhitespace.ceil())
         }
     }
 
@@ -1660,6 +1692,8 @@ impl Renderer {
                 }
             }
         } else {
+            // Cloud lobes sit above their logical center; align their visual mass to the digits.
+            let y = y + 2.0;
             self.brush(0xc5cbd3, 1.0);
             self.circle(x - 5.0, y, 4.5);
             self.circle(x, y - 3.0, 6.0);

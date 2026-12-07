@@ -1444,7 +1444,9 @@ impl App {
     }
 
     fn configure_visibility(&mut self) {
-        let enabled = self.preferences.hide_fullscreen || self.preferences.auto_hide;
+        let enabled = self.preferences.hide_fullscreen
+            || self.preferences.auto_hide
+            || self.interactive && !self.demo;
         if enabled {
             self.visibility_timer = unsafe {
                 SetTimer(
@@ -1472,9 +1474,9 @@ impl App {
             self.set_suppressed(true);
             return;
         }
-        if self.preferences.hide_fullscreen
-            && crate::window_visibility::fullscreen(self.hwnd, self.monitor) == Some(true)
-        {
+        let fullscreen =
+            crate::window_visibility::fullscreen(self.hwnd, self.monitor) == Some(true);
+        if self.preferences.hide_fullscreen && fullscreen {
             self.auto_hidden = false;
             self.set_suppressed(true);
             return;
@@ -1488,6 +1490,9 @@ impl App {
             self.auto_hidden = false;
             self.auto_hide_since = None;
             self.set_suppressed(false);
+            if fullscreen && self.interactive {
+                crate::window_visibility::keep_above(self.hwnd);
+            }
             return;
         }
         let mut cursor = POINT::default();
@@ -1523,6 +1528,15 @@ impl App {
                     self.auto_hidden = true;
                     self.set_suppressed(true);
                 }
+            }
+        }
+        if fullscreen && self.interactive {
+            if self.auto_hidden {
+                if let Some(hint) = &self.edge_hint {
+                    hint.keep_above();
+                }
+            } else {
+                crate::window_visibility::keep_above(self.hwnd);
             }
         }
     }
@@ -4764,6 +4778,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             if let Some(app) = slot.borrow_mut().as_mut() {
                 if message == crate::weather_provider::CONFIG_CHANGED {
                     app.configure_weather();
+                    let settings =
+                        HWND(unsafe { GetPropW(hwnd, w!("Nunvi.Settings.Dialog.v1")) }.0);
+                    if !settings.is_invalid() {
+                        let _ = unsafe {
+                            PostMessageW(
+                                Some(settings),
+                                crate::weather_provider::CONFIG_CHANGED,
+                                WPARAM(0),
+                                LPARAM(0),
+                            )
+                        };
+                    }
                 } else {
                     app.weather.tick(hwnd);
                 }

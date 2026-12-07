@@ -55,6 +55,42 @@ impl Config {
             )
         })
     }
+    pub fn save(&self, directory: &Path) -> io::Result<()> {
+        use std::io::Write;
+        let text = format!(
+            "NUNVIWEATHER1\n{}\n{}\n{:.2}\n{:.2}\n",
+            u8::from(self.enabled),
+            self.city,
+            self.latitude,
+            self.longitude
+        );
+        if Self::parse(&text).is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Zona de clima no válida",
+            ));
+        }
+        std::fs::create_dir_all(directory)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let temporary = directory.join(format!("weather-{}-{nonce}.next", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        let result = file
+            .write_all(text.as_bytes())
+            .and_then(|_| file.sync_all());
+        drop(file);
+        let result = result.and_then(|_| std::fs::rename(&temporary, directory.join("weather.db")));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        result
+    }
+
     pub fn path(&self) -> String {
         format!(
             "/v1/forecast?latitude={:.2}&longitude={:.2}&current=temperature_2m,weather_code,is_day&temperature_unit=celsius&timeformat=unixtime",
@@ -129,6 +165,32 @@ mod tests {
                 .enabled
         );
     }
+    #[test]
+    fn enabling_again_preserves_the_confirmed_zone_and_invalid_save_preserves_it() {
+        let root = std::env::temp_dir().join(format!(
+            "nunvi-weather-toggle-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut config = Config::parse("NUNVIWEATHER1\n1\nTemuco\n-38.74\n-72.59").unwrap();
+        config.save(&root).unwrap();
+        config.enabled = false;
+        config.save(&root).unwrap();
+        assert_eq!(Config::load(&root).unwrap(), Some(config.clone()));
+        config.enabled = true;
+        config.save(&root).unwrap();
+        assert_eq!(Config::load(&root).unwrap(), Some(config.clone()));
+        let old = std::fs::read(root.join("weather.db")).unwrap();
+        config.latitude = f64::NAN;
+        assert!(config.save(&root).is_err());
+        assert_eq!(std::fs::read(root.join("weather.db")).unwrap(), old);
+        assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn stale_offline_or_invalid_weather_is_never_presented_as_current() {
         let now = 1_800_000_000;
