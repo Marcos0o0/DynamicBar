@@ -671,6 +671,11 @@ impl App {
     }
 
     fn build_transition_panel(&mut self) -> Result<()> {
+        self.renderer.set_accent(self.preferences.accent);
+        self.renderer
+            .set_color_spread(self.preferences.color_spread);
+        self.renderer
+            .set_glow_visible(self.preferences.glow_visible);
         self.renderer.set_compact_motion(
             !self.reduce_motion
                 && self.motion.progress == 0.0
@@ -909,6 +914,8 @@ impl App {
         self.renderer.set_mixer(self.mixer_active);
         self.renderer.set_glow_phase(self.glow_motion.seconds());
         self.renderer.set_accent(self.preferences.accent);
+        self.renderer
+            .set_color_spread(self.preferences.color_spread);
         self.renderer
             .set_glow_visible(self.preferences.glow_visible);
         crate::notification_ui::suppress(
@@ -7133,10 +7140,17 @@ pub(crate) fn check_transition(
                     let selected_x = nav_x + nav_width / 2;
                     let selected_fill =
                         unsafe { GetPixel(panel.dc, scale(selected_x, dpi), scale(16, dpi)) }.0;
-                    assert!(
-                        (selected_fill & 255) > 180 && ((selected_fill >> 8) & 255) > 180,
-                        "Selected view must have a visible light surface: {view:?}"
-                    );
+                    let backdrop = HDC(unsafe { GetPropW(hwnd, controls::BACKDROP) }.0);
+                    let base =
+                        unsafe { GetPixel(backdrop, scale(selected_x, dpi), scale(16, dpi)) }.0;
+                    for shift in [0, 8, 16] {
+                        let surface = ((selected_fill >> shift) & 255) as i32;
+                        let beneath = ((base >> shift) & 255) as i32;
+                        assert!(
+                            (15..=70).contains(&(surface - beneath)),
+                            "Selected navigation must stay visible and translucent: {view:?} at {dpi} DPI"
+                        );
+                    }
                     if let Some(folder) = folder {
                         panel.save_bmp(&folder.join(format!("composed-{view:?}-{dpi}.bmp")))?;
                     }

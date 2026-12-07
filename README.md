@@ -2,7 +2,7 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Código **0.4.16** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Código **0.4.17** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
 
 **Notificaciones de otras apps:** recepción automática con permiso de Windows; al abrir la sección se solicita si falta. Se puede desactivar desde Ajustes → Copias y notificaciones. El EXE permite intentar la recepción sin identidad de paquete, como el puente de Electron; si no hay suscripción a eventos utiliza consulta cada tres segundos, solo mientras está activado. Windows puede denegar el acceso o no admitirlo en ese equipo; la recepción real sigue pendiente de prueba manual. La demo no lee notificaciones reales. El historial anterior se ignora y el contenido se muestra por defecto; puede ocultarse desde Ajustes.
 
@@ -78,3 +78,6 @@ La 0.4.13 también simplifica Notificaciones: filas con icono, app y título, co
 La 0.4.15 recupera el orden de la barra si una ventana de pantalla completa queda por encima y Ocultar en pantalla completa está desactivado, sin activarla ni moverla. El autoocultado y Ocultar un rato siguen siendo independientes. Pantalla completa exclusiva y la reproducción concreta en LoL requieren prueba del tester.
 
 0.4.16: campana de notificaciones con silueta propia más grande, rellena cuando hay avisos sin leer y alineada con el contenido. Contador más legible, área de clic que cubre toda la campana y ayuda con el número exacto al pasar el cursor. El lateral comparte el icono; sin animación ni temporizadores adicionales.
+
+
+0.4.17: campana, contador, nombre de aplicación e iconos de reemplazo usan tonos neutros coherentes con cualquier acento. Navegación con selección translúcida y texto claro. Apariencia → Extensión del color ofrece Discreta, Equilibrada, Amplia y Toda la barra; conserva las preferencias existentes y no añade captura del escritorio ni temporizadores. El acabado de navegación no implementa refracción óptica Liquid Glass.

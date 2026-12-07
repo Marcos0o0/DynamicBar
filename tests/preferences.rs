@@ -396,3 +396,27 @@ fn notice_privacy_defaults_to_visible_and_is_saved_independently() {
     assert_eq!(Preferences::load(&root).unwrap(), visible);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn color_coverage_round_trips_without_changing_privacy_and_loads_old_profiles() {
+    let root = fixture();
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("preferences.db"), b"DBPREFS3\x03\x00\x01").unwrap();
+    assert_eq!(Preferences::load(&root).unwrap().color_spread, 0);
+    for spread in 0..=3 {
+        let value = Preferences {
+            color_spread: spread,
+            notifications_private: true,
+            notifications_enabled: false,
+            clipboard_enabled: false,
+            ..Default::default()
+        };
+        value.save(&root).unwrap();
+        assert_eq!(Preferences::load(&root).unwrap(), value);
+    }
+    let original = b"DBPREFS3\x03\x00\x41";
+    fs::write(root.join("preferences.db"), original).unwrap();
+    assert!(Preferences::load(&root).is_err());
+    assert_eq!(fs::read(root.join("preferences.db")).unwrap(), original);
+    fs::remove_dir_all(root).unwrap();
+}

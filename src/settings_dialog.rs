@@ -36,6 +36,7 @@ const AUTO_HIDE: i32 = 931;
 const NOTICE_PRIVACY: i32 = 932;
 const WEATHER: i32 = 933;
 const WEATHER_TOGGLE: i32 = 938;
+const COLOR_SPREAD: i32 = 939;
 const CATEGORIES: [i32; 4] = [940, 941, 942, 943];
 const PAGES: [&[i32]; 4] = [
     &[
@@ -46,6 +47,7 @@ const PAGES: [&[i32]; 4] = [
         CORNER_PREVIEW,
         CORNERS,
         ACCENT,
+        COLOR_SPREAD,
         SHOW_GLOW,
         GLOW,
         REDUCE,
@@ -258,6 +260,63 @@ pub fn refresh_weather(hwnd: HWND) {
     }
 }
 
+fn spread_label(hwnd: HWND, spread: u8) {
+    let name = match spread {
+        1 => "Discreta",
+        2 => "Amplia",
+        3 => "Toda la barra",
+        _ => "Equilibrada",
+    };
+    let text: Vec<_> = format!("Extensión del color: {name} ▾")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    unsafe {
+        let _ = SetDlgItemTextW(hwnd, COLOR_SPREAD, PCWSTR(text.as_ptr()));
+    }
+}
+fn choose_spread(hwnd: HWND, current: u8) -> Option<u8> {
+    unsafe {
+        let control = GetDlgItem(Some(hwnd), COLOR_SPREAD).ok()?;
+        let mut rect = RECT::default();
+        GetWindowRect(control, &mut rect).ok()?;
+        let menu = CreatePopupMenu().ok()?;
+        let values = [
+            (1, "Discreta"),
+            (0, "Equilibrada"),
+            (2, "Amplia"),
+            (3, "Toda la barra"),
+        ];
+        for (index, (value, label)) in values.iter().enumerate() {
+            let text: Vec<_> = label.encode_utf16().chain(Some(0)).collect();
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING
+                    | if *value == current {
+                        MF_CHECKED
+                    } else {
+                        MF_UNCHECKED
+                    },
+                index + 1,
+                PCWSTR(text.as_ptr()),
+            );
+        }
+        let selected = crate::popup_menu::track(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY,
+            rect.left,
+            rect.bottom,
+            None,
+            hwnd,
+            None,
+        )
+        .0;
+        let _ = DestroyMenu(menu);
+        selected
+            .checked_sub(1)
+            .and_then(|index| values.get(index as usize).map(|(value, _)| *value))
+    }
+}
 fn choose_accent(hwnd: HWND, current: Accent) -> Option<Accent> {
     unsafe {
         let control = GetDlgItem(Some(hwnd), ACCENT).ok()?;
@@ -422,6 +481,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 set_check(hwnd, id, value);
             }
             accent_label(hwnd, context.initial.accent);
+            spread_label(hwnd, context.initial.color_spread);
             sync_options(hwnd);
             category(hwnd, 0);
             status(
@@ -511,6 +571,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             } else {
                 (*context).result = Some(next);
                 let _ = EndDialog(hwnd, 1);
+            }
+            return 1;
+        }
+        if message == WM_COMMAND && w.0 & 0xffff == COLOR_SPREAD as usize {
+            if let Some(value) = choose_spread(hwnd, (*context).initial.color_spread) {
+                (*context).initial.color_spread = value;
+                spread_label(hwnd, value);
             }
             return 1;
         }
@@ -785,24 +852,31 @@ fn template() -> Vec<u32> {
             "Acento: Carátula ▾",
         ),
         (
+            COLOR_SPREAD,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [16, 137, 358, 22],
+            "Extensión del color: Equilibrada ▾",
+        ),
+        (
             SHOW_GLOW,
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [16, 143, 350, 20],
+            [16, 172, 350, 20],
             "Mostrar glow",
         ),
         (
             GLOW,
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [16, 172, 350, 20],
+            [16, 201, 350, 20],
             "Glow reactivo con música",
         ),
         (
             REDUCE,
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
-            [16, 201, 350, 20],
+            [16, 230, 350, 20],
             "Reducir movimiento",
         ),
         (
@@ -1083,6 +1157,8 @@ pub fn check() -> Result<()> {
             );
             SendMessageW(GetDlgItem(Some(hwnd), HIDE)?, BM_CLICK, None, None);
             assert!(checked(hwnd, HIDE));
+            context.initial.color_spread = 3;
+            spread_label(hwnd, 3);
             set_check(hwnd, GLOW, false);
             set_check(hwnd, LYRICS, false);
             SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
@@ -1095,6 +1171,7 @@ pub fn check() -> Result<()> {
             assert!(!saved.glow_visible && saved.reduce_motion);
             assert_eq!(saved.corner_rounding, 3);
             assert_eq!(saved.accent, Accent::Sand);
+            assert_eq!(saved.color_spread, 3);
             assert_eq!(saved.compact_size, CompactSize::Small);
             context.initial = saved;
             context.result = None;

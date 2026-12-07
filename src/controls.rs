@@ -1508,10 +1508,10 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
     } else {
         BUTTON_FILL
     };
-    let ink = if primary || (tab && selected) {
+    let ink = if primary {
         0x101113
     } else if enabled {
-        if tab && !selected { MUTED } else { INK }
+        if tab && !selected { 0xb7b7bf } else { INK }
     } else {
         0x73737b
     };
@@ -1549,15 +1549,7 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
             || item.CtlID == crate::shelf_ui::MORE
             || item.CtlID == crate::shelf_ui::TYPE_FILTER
             || (tab && !selected);
-        let fill = if tab && selected {
-            Some(if down {
-                0xcacbd0
-            } else if hover {
-                0xf5f3ee
-            } else {
-                0xe8e7e3
-            })
-        } else if quiet && !down && !hover {
+        let fill = if quiet && !down && !hover {
             None
         } else {
             Some(fill)
@@ -1565,20 +1557,8 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
         let fill = if quiet && !down && !hover && hover_amount == 0.0 {
             None
         } else {
-            let base = if primary {
-                ACCENT
-            } else if tab && selected {
-                0xe8e7e3
-            } else {
-                BUTTON_FILL
-            };
-            let hovered = if primary {
-                0xfaf7f0
-            } else if tab && selected {
-                0xf5f3ee
-            } else {
-                0x30313b
-            };
+            let base = if primary { ACCENT } else { BUTTON_FILL };
+            let hovered = if primary { 0xfaf7f0 } else { 0x30313b };
             fill.map(|_| {
                 blend_color(
                     blend_color(base, hovered, hover_amount),
@@ -1588,7 +1568,21 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
             })
             .or_else(|| Some(blend_color(BACK, hovered, hover_amount)))
         };
-        let fill = if quiet && !(tab && selected) {
+        let fill = if tab && selected {
+            let _ = crate::draw::paint_control_alpha(
+                dc,
+                rect,
+                crate::draw::ControlStyle {
+                    kind: crate::draw::ControlKind::Surface,
+                    fill: Some(0xffffff),
+                    ink,
+                    focused: false,
+                    playing: false,
+                },
+                (32.0 + 12.0 * hover_amount + 8.0 * press_amount).round() as u8,
+            );
+            None
+        } else if quiet {
             let _ = crate::draw::paint_control_alpha(
                 dc,
                 rect,

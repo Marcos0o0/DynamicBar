@@ -323,7 +323,7 @@ impl State {
             previous_area,
             &self.text.previous,
             px(13),
-            0x858894,
+            crate::draw::MUTED,
             false,
         );
         paint_text(
@@ -331,7 +331,7 @@ impl State {
             next_area,
             &self.text.next,
             px(13),
-            0x858894,
+            crate::draw::MUTED,
             false,
         );
         self.to = Some(image);

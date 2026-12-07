@@ -880,13 +880,13 @@ fn paint_notice_logo(
         bounds,
         crate::draw::ControlStyle {
             kind: crate::draw::ControlKind::Surface,
-            fill: Some(0x343d4a),
-            ink: 0xc9def2,
+            fill: Some(0x323238),
+            ink: 0xf4f1eb,
             focused: false,
             playing: false,
         },
     );
-    crate::draw::paint_text(item.hDC, bounds, &letter, s(12), 0xc9def2, true);
+    crate::draw::paint_text(item.hDC, bounds, &letter, s(12), 0xf4f1eb, true);
 }
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
     if msg == WM_DRAWITEM && l.0 != 0 {

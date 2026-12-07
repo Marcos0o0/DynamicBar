@@ -630,6 +630,7 @@ pub struct Renderer {
     automatic_tint: u32,
     accent_choice: dynamicbar_native_preview::preferences::Accent,
     glow_visible: bool,
+    color_spread: u8,
     face: ID2D1LinearGradientBrush,
     mood: Option<ID2D1RadialGradientBrush>,
     rim: Option<ID2D1RadialGradientBrush>,
@@ -722,7 +723,7 @@ impl Renderer {
         }
     }
     fn bell(&self, x: f32, y: f32, size: f32, active: bool) {
-        self.brush(if active { 0xb4d9f3 } else { 0x9eafbd }, 1.0);
+        self.brush(if active { INK } else { MUTED }, 1.0);
         unsafe {
             let mut previous = windows_numerics::Matrix3x2::default();
             self.canvas.GetTransform(&mut previous);
@@ -839,6 +840,12 @@ impl Renderer {
     pub fn set_glow_visible(&mut self, visible: bool) {
         self.glow_visible = visible;
     }
+    pub fn set_color_spread(&mut self, value: u8) {
+        if self.color_spread != value.min(3) {
+            self.color_spread = value.min(3);
+            self.rim = None;
+        }
+    }
     pub fn set_accent(&mut self, accent: dynamicbar_native_preview::preferences::Accent) {
         self.accent_choice = accent;
     }
@@ -946,6 +953,7 @@ impl Renderer {
                 automatic_tint: BACK,
                 accent_choice: Default::default(),
                 glow_visible: true,
+                color_spread: 0,
                 face,
                 mood: None,
                 rim: None,
@@ -1349,7 +1357,7 @@ impl Renderer {
                     y + 11.0,
                 ),
                 &self.centered_label,
-                0xb4d9f3,
+                INK,
             );
         }
         unsafe { self.canvas.EndDraw(None, None)? };
@@ -1427,12 +1435,7 @@ impl Renderer {
         }
         if let Some((app, title)) = frame.notification_preview {
             self.notice_icon(27.0, 7.0, 26.0);
-            self.text(
-                app,
-                rect(63.0, 2.0, width - 64.0, 20.0),
-                &self.small,
-                0xa2c8e5,
-            );
+            self.text(app, rect(63.0, 2.0, width - 64.0, 20.0), &self.small, MUTED);
             self.text(
                 title,
                 rect(63.0, 19.0, width - 64.0, 38.0),
@@ -1744,7 +1747,14 @@ impl Renderer {
     fn expanded(&self, frame: &Frame<'_>, width: f32) {
         let split = width / 2.0;
         let right = split + 14.0;
-        self.panel(rect(34.0, 12.0, 436.0, 44.0), 16.0);
+        let navigation = rounded(rect(34.0, 12.0, 436.0, 44.0), 16.0);
+        unsafe {
+            self.brush(0xffffff, 0.035);
+            self.canvas.FillRoundedRectangle(&navigation, &self.brush);
+            self.brush(0xffffff, 0.10);
+            self.canvas
+                .DrawRoundedRectangle(&navigation, &self.brush, 0.75, None);
+        }
         if self.mixer {
             return;
         }
@@ -2032,33 +2042,6 @@ impl Renderer {
         }
     }
 
-    fn panel(&self, edges: D2D_RECT_F, radius: f32) {
-        self.brush(FIELD, 1.0);
-        unsafe {
-            self.canvas
-                .FillRoundedRectangle(&rounded(edges, radius), &self.brush);
-        }
-        self.brush(self.tint, 0.16);
-        unsafe {
-            self.canvas
-                .DrawRoundedRectangle(&rounded(edges, radius), &self.brush, 1.0, None);
-            self.brush(0x737b8d, 0.12);
-            self.canvas.DrawLine(
-                windows_numerics::Vector2 {
-                    X: edges.left + radius,
-                    Y: edges.top + 0.5,
-                },
-                windows_numerics::Vector2 {
-                    X: edges.right - radius,
-                    Y: edges.top + 0.5,
-                },
-                &self.brush,
-                0.7,
-                None,
-            );
-        }
-    }
-
     fn text(&self, value: &str, edges: D2D_RECT_F, format: &IDWriteTextFormat, rgb: u32) {
         if edges.right <= edges.left {
             return;
@@ -2096,16 +2079,22 @@ impl Renderer {
     }
 
     fn mood_brush(&self, rgb: u32) -> Result<ID2D1RadialGradientBrush> {
+        let (reach, opacity) = match self.color_spread {
+            1 => (0.55, 0.16),
+            2 => (1.7, 0.25),
+            3 => (3.0, 0.28),
+            _ => (1.0, 0.20),
+        };
         unsafe {
             let stops = self.canvas.CreateGradientStopCollection(
                 &[
                     D2D1_GRADIENT_STOP {
                         position: 0.0,
-                        color: color(rgb, 0.20),
+                        color: color(rgb, opacity),
                     },
                     D2D1_GRADIENT_STOP {
                         position: 0.55,
-                        color: color(rgb, 0.055),
+                        color: color(rgb, opacity * 0.275),
                     },
                     D2D1_GRADIENT_STOP {
                         position: 1.0,
@@ -2119,8 +2108,8 @@ impl Renderer {
                 &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
                     center: windows_numerics::Vector2 { X: 150.0, Y: 120.0 },
                     gradientOriginOffset: windows_numerics::Vector2 { X: -30.0, Y: -20.0 },
-                    radiusX: 380.0,
-                    radiusY: 310.0,
+                    radiusX: 380.0 * reach,
+                    radiusY: 310.0 * reach,
                 },
                 None,
                 &stops,

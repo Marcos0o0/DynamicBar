@@ -168,6 +168,9 @@ pub fn render(folder: &Path) -> Result<()> {
                     "notices-reading",
                     "system",
                     "music-warm",
+                    "music-color-discreet",
+                    "music-color-wide",
+                    "music-color-full",
                     "music-ocean",
                     "music-sand",
                     "music-neutral",
@@ -266,6 +269,12 @@ pub fn render(folder: &Path) -> Result<()> {
                         _ => dynamicbar_native_preview::preferences::Accent::Automatic,
                     });
                     renderer.set_glow_visible(scene != "music-no-glow");
+                    renderer.set_color_spread(match scene {
+                        "music-color-discreet" => 1,
+                        "music-color-wide" => 2,
+                        "music-color-full" => 3,
+                        _ => 0,
+                    });
                     let mut timer = dynamicbar_native_preview::countdown::Countdown::default();
                     let mut timer_now = 100;
                     if scene.contains("pomodoro") {
