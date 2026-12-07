@@ -45,6 +45,25 @@ pub fn clear_logos() {
     }
 }
 pub fn check_logo_cache() {
+    let initialized = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
+    let icon = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::LoadIconW(
+            None,
+            windows::Win32::UI::WindowsAndMessaging::IDI_APPLICATION,
+        )
+    }
+    .unwrap();
+    let cover = crate::media::cover_from_icon(icon).unwrap();
+    assert!(
+        cover.width > 0
+            && cover.height > 0
+            && cover.pixels.len() == (cover.width * cover.height * 4) as usize
+    );
+    if initialized {
+        unsafe {
+            RoUninitialize();
+        }
+    }
     clear_logos();
     let cover = Arc::new(crate::media::Cover {
         width: 2,
@@ -61,6 +80,46 @@ pub fn check_logo_cache() {
     clear_logos();
     assert!(logo("synthetic-logo").is_none());
 }
+fn shell_logo(id: &str) -> Option<crate::media::Cover> {
+    use windows::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::{Shell::*, WindowsAndMessaging::DestroyIcon},
+    };
+    let name: Vec<_> = format!("shell:AppsFolder\\{id}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    unsafe {
+        let mut pidl = std::ptr::null_mut();
+        if SHParseDisplayName(
+            windows::core::PCWSTR(name.as_ptr()),
+            None,
+            &mut pidl,
+            0,
+            None,
+        )
+        .is_err()
+        {
+            return None;
+        }
+        let mut info = SHFILEINFOW::default();
+        let found = SHGetFileInfoW(
+            windows::core::PCWSTR(pidl.cast()),
+            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        CoTaskMemFree(Some(pidl.cast()));
+        if found == 0 || info.hIcon.is_invalid() {
+            return None;
+        }
+        let result = crate::media::cover_from_icon(info.hIcon).ok();
+        let _ = DestroyIcon(info.hIcon);
+        result
+    }
+}
+
 fn remember_logo(id: &str, info: &windows::ApplicationModel::AppDisplayInfo, stop: &AtomicBool) {
     let cache = LOGOS.get_or_init(|| Mutex::new(VecDeque::new()));
     if cache.lock().unwrap().iter().any(|(key, _)| key == id) {
@@ -114,6 +173,13 @@ fn remember_logo(id: &str, info: &windows::ApplicationModel::AppDisplayInfo, sto
         crate::media::decode_cover(&bytes)
     })()
     .ok()
+    .or_else(|| {
+        if stop.load(Ordering::Acquire) {
+            None
+        } else {
+            shell_logo(id)
+        }
+    })
     .map(Arc::new);
     let mut cache = cache.lock().unwrap();
     if cache.len() == 32 {

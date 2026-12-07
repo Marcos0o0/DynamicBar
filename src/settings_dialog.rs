@@ -33,6 +33,7 @@ const CAPTURE: i32 = 928;
 const CORNERS: i32 = 929;
 const CORNER_PREVIEW: i32 = 930;
 const AUTO_HIDE: i32 = 931;
+const NOTICE_PRIVACY: i32 = 932;
 const CATEGORIES: [i32; 3] = [940, 941, 942];
 const PAGES: [&[i32]; 3] = [
     &[
@@ -55,6 +56,7 @@ const PAGES: [&[i32]; 3] = [
         CONCENTRATION,
         CAPTURE,
         LYRICS,
+        NOTICE_PRIVACY,
         927,
     ],
     &[910, UPDATES, INSTALL, STARTUP, PC_CONTROLS, POSITION],
@@ -288,6 +290,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
     unsafe {
         if message == WM_INITDIALOG && l.0 != 0 {
             crate::dialog_theme::apply(hwnd, IDOK.0);
+            let root = GetAncestor(hwnd, GA_ROOTOWNER);
+            let _ = SetPropW(
+                root,
+                windows::core::w!("Nunvi.Settings.Dialog.v1"),
+                Some(HANDLE(hwnd.0)),
+            );
             SetWindowLongPtrW(hwnd, USER, l.0);
             let context = &*(l.0 as *const Context);
             corner_label(hwnd, context.initial.corner_rounding);
@@ -310,6 +318,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 (SHOW_GLOW, context.initial.glow_visible),
                 (REDUCE, context.initial.reduce_motion),
                 (LYRICS, context.initial.lyrics_enabled),
+                (NOTICE_PRIVACY, context.initial.notifications_private),
                 (
                     SIZE_SMALL,
                     context.initial.compact_size == CompactSize::Small,
@@ -353,6 +362,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             }
             return 1;
         }
+        if message == WM_DESTROY {
+            let root = GetAncestor(hwnd, GA_ROOTOWNER);
+            if GetPropW(root, windows::core::w!("Nunvi.Settings.Dialog.v1")).0 == hwnd.0 {
+                let _ = RemovePropW(root, windows::core::w!("Nunvi.Settings.Dialog.v1"));
+            }
+        }
         let context = GetWindowLongPtrW(hwnd, USER) as *mut Context;
         if context.is_null() {
             return 0;
@@ -394,6 +409,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 glow_visible: checked(hwnd, SHOW_GLOW),
                 reduce_motion: checked(hwnd, REDUCE),
                 lyrics_enabled: checked(hwnd, LYRICS),
+                notifications_private: checked(hwnd, NOTICE_PRIVACY),
                 ..(*context).initial
             };
             if next.save(&(*context).directory).is_err() {
@@ -547,7 +563,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 match crate::updates::launch_owned(w.0 & 0xffff == INSTALL as usize, hwnd) {
                     Ok(()) => status(
                         hwnd,
-                        "Se abrió la ventana de actualizaciones. Cierra estos ajustes antes de instalar.",
+                        "El actualizador busca automáticamente. Actualizar reinicia Nunvi y descarta cambios sin guardar.",
                     ),
                     Err(_) => status(
                         hwnd,
@@ -710,6 +726,13 @@ fn template() -> Vec<u32> {
             "Letras sincronizadas",
         ),
         (
+            NOTICE_PRIVACY,
+            "BUTTON",
+            WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+            [16, 225, 174, 20],
+            "Ocultar contenido de avisos",
+        ),
+        (
             927,
             "STATIC",
             0,
@@ -836,6 +859,14 @@ pub fn check() -> Result<()> {
         )?;
         let result = (|| -> Result<()> {
             assert!(!IsWindowVisible(hwnd).as_bool());
+            assert_eq!(
+                GetPropW(
+                    GetAncestor(hwnd, GA_ROOTOWNER),
+                    windows::core::w!("Nunvi.Settings.Dialog.v1")
+                )
+                .0,
+                hwnd.0
+            );
             assert!(checked(hwnd, WHEEL) && checked(hwnd, GLOW) && !checked(hwnd, HIDE));
             assert!(checked(hwnd, SIZE_MEDIUM) && !checked(hwnd, CONCENTRATION));
             assert!(checked(hwnd, HOVER));

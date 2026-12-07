@@ -516,7 +516,7 @@ unsafe fn paint_list(owner: HWND, item: &DRAWITEMSTRUCT) {
             SelectObject(dc, GetStockObject(NULL_PEN));
             let _ = RoundRect(dc, edges.left, edges.top, edges.right, edges.bottom, 12, 12);
         }
-        if item.itemID != u32::MAX {
+        if item.itemID != u32::MAX && item.CtlID != 1101 {
             let length = SendMessageW(
                 item.hwndItem,
                 LB_GETTEXTLEN,
@@ -581,6 +581,73 @@ unsafe fn paint_list(owner: HWND, item: &DRAWITEMSTRUCT) {
         let _ = RestoreDC(dc, saved);
     }
 }
+unsafe fn notice_scrollbar(hwnd: HWND, target: Option<HDC>) {
+    unsafe {
+        if GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_VSCROLL.0 == 0 {
+            return;
+        }
+        let mut window = RECT::default();
+        let mut client = RECT::default();
+        let mut scroll = SCROLLINFO {
+            cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_ALL,
+            ..Default::default()
+        };
+        if GetWindowRect(hwnd, &mut window).is_err()
+            || GetClientRect(hwnd, &mut client).is_err()
+            || GetScrollInfo(hwnd, SB_VERT, &mut scroll).is_err()
+        {
+            return;
+        }
+        let dc = target.unwrap_or_else(|| GetWindowDC(Some(hwnd)));
+        if dc.is_invalid() {
+            return;
+        }
+        let saved = SaveDC(dc);
+        let width = window.right - window.left;
+        let height = window.bottom - window.top;
+        let track = RECT {
+            left: client.right,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        SetDCBrushColor(dc, rgb(FIELD));
+        FillRect(dc, &track, HBRUSH(GetStockObject(DC_BRUSH).0));
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let inset = crate::controls::scale(16, dpi).min(height / 3);
+        let travel = (height - 2 * inset).max(1);
+        let range = (i64::from(scroll.nMax) - i64::from(scroll.nMin) + 1).max(1);
+        let page = i64::from(scroll.nPage).min(range);
+        if range > page {
+            let length = ((i64::from(travel) * page / range) as i32)
+                .max(crate::controls::scale(14, dpi))
+                .min(travel);
+            let offset = ((i64::from(scroll.nPos) - i64::from(scroll.nMin)).clamp(0, range - page)
+                * i64::from(travel - length)
+                / (range - page)) as i32;
+            let thickness = crate::controls::scale(4, dpi).min((width - client.right).max(1));
+            let x = client.right + (width - client.right - thickness) / 2;
+            SetDCBrushColor(dc, rgb(0x737580));
+            SelectObject(dc, GetStockObject(DC_BRUSH));
+            SelectObject(dc, GetStockObject(NULL_PEN));
+            let _ = RoundRect(
+                dc,
+                x,
+                inset + offset,
+                x + thickness,
+                inset + offset + length,
+                thickness,
+                thickness,
+            );
+        }
+        let _ = RestoreDC(dc, saved);
+        if target.is_none() {
+            ReleaseDC(Some(hwnd), dc);
+        }
+    }
+}
+
 unsafe extern "system" fn list(
     hwnd: HWND,
     msg: u32,
@@ -590,6 +657,12 @@ unsafe extern "system" fn list(
     _: usize,
 ) -> LRESULT {
     unsafe {
+        let themed_notice = GetDlgCtrlID(hwnd) == 1101
+            && GetParent(hwnd).is_ok_and(|parent| !GetPropW(parent, ROOT).is_invalid());
+        if themed_notice && msg == WM_NCPAINT {
+            notice_scrollbar(hwnd, None);
+            return LRESULT(0);
+        }
         if matches!(msg, WM_PAINT | WM_PRINTCLIENT)
             && SendMessageW(hwnd, LB_GETCOUNT, None, None).0 == 0
         {
@@ -612,6 +685,21 @@ unsafe extern "system" fn list(
             return LRESULT(0);
         }
         let result = DefSubclassProc(hwnd, msg, w, l);
+        if themed_notice
+            && matches!(
+                msg,
+                WM_PAINT | WM_VSCROLL | WM_MOUSEWHEEL | LB_SETTOPINDEX | WM_SIZE | WM_PRINT
+            )
+        {
+            notice_scrollbar(
+                hwnd,
+                if msg == WM_PRINT {
+                    Some(HDC(w.0 as *mut _))
+                } else {
+                    None
+                },
+            );
+        }
         if msg == WM_SIZE {
             clip_list(hwnd);
         }
@@ -740,7 +828,7 @@ unsafe fn search_hint(hwnd: HWND, dc: HDC) {
             if id == 950 {
                 "Buscar en tus copias…"
             } else {
-                "Buscar por aplicación"
+                "Buscar notificaciones…"
             },
             crate::controls::scale(14, dpi),
             0x9699a4,

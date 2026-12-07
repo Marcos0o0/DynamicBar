@@ -515,6 +515,7 @@ pub fn render(folder: &Path) -> Result<()> {
                             Some(LPARAM(list.0 as isize)),
                         );
                     }
+                    notices.set_privacy(false);
                     notices.layout(width, height, 96)?;
                     notices.show(!compact && view == View::Notices);
                     if scene == "notices-reading" {

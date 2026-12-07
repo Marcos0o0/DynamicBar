@@ -63,6 +63,45 @@ impl Dock {
         )
     }
 
+    pub fn hint_bounds(self, bounds: Bounds, dpi: u32) -> Bounds {
+        let scale =
+            |value: i32| ((i64::from(value) * i64::from(dpi.clamp(96, 768)) + 48) / 96) as i32;
+        let thin = scale(4).min(bounds.width.max(1)).min(bounds.height.max(1));
+        let long = scale(36)
+            .min(if self == Self::Top {
+                bounds.width
+            } else {
+                bounds.height
+            })
+            .max(1);
+        let (x, y, width, height) = match self {
+            Self::Top => (
+                bounds.x.saturating_add((bounds.width - long) / 2),
+                bounds.y,
+                long,
+                thin,
+            ),
+            Self::Left => (
+                bounds.x,
+                bounds.y.saturating_add((bounds.height - long) / 2),
+                thin,
+                long,
+            ),
+            Self::Right => (
+                bounds.x.saturating_add(bounds.width - thin),
+                bounds.y.saturating_add((bounds.height - long) / 2),
+                thin,
+                long,
+            ),
+        };
+        Bounds {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
     pub fn reveal_hit(self, bounds: Bounds, cursor: (i32, i32), margin: i32) -> bool {
         let (x, y) = (i64::from(cursor.0), i64::from(cursor.1));
         let (left, top) = (i64::from(bounds.x), i64::from(bounds.y));

@@ -9,6 +9,7 @@ $file=Join-Path $root 'download-synthetic.exe'
 $check=[pscustomobject]@{Enabled=$true}
 $action=[pscustomobject]@{Enabled=$true}
 $status=[pscustomobject]@{Text='Nunvi instalado correctamente'}
+$close=[pscustomobject]@{Text='Cerrar'}
 $script:installed=$true
 try {
     [IO.File]::WriteAllText($file,'synthetic payload only')

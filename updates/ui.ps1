@@ -103,6 +103,31 @@ function Set-Busy([bool]$value) {
     }
     $close.Text = if ($value) { 'Cancelar' } else { 'Cerrar' }
 }
+function Find-Update {
+    if ($script:busy) { return }
+    Set-Busy $true
+    $script:release = $null; $script:verifiedKey = $null
+    try {
+        $key = $keyBox.Text.Trim()
+        if ($key.Length -lt 32 -or $key.Length -gt 512 -or $key -match '[\r\n]') { throw 'Introduce la clave de la beta para buscar actualizaciones.' }
+        $status.Text = 'Buscando una version nueva...'; $progress.Value = 0
+        $effectiveVersion = $CurrentVersion
+        if ([IO.File]::Exists($target)) {
+            $installedVersion = Read-AppVersion $target
+            if (Test-NewerVersion $installedVersion $effectiveVersion) { $effectiveVersion = $installedVersion }
+        }
+        $release = Read-Release (Fetch 'native/latest.json' $key 16384)
+        Save-Key $key
+        $script:verifiedKey = $key
+        if (Test-NewerVersion $release.version $effectiveVersion) {
+            $script:release = $release
+            $status.Text = "Disponible: Nunvi $($release.version)."
+            if ($release.PSObject.Properties['notes']) { $status.Text += "`n" + $release.notes }
+        } else { $status.Text = "Estas al dia. Nunvi $effectiveVersion es tu version actual." }
+    } catch { $status.Text = $_.Exception.Message }
+    finally { Set-Busy $false }
+}
+
 function Save-Key([string]$key) {
     $bytes = [Text.Encoding]::UTF8.GetBytes($key)
     try {
@@ -126,7 +151,7 @@ function Complete-UpdateAction([string]$path) {
     try {Remove-UpdateDownload $path}
     finally {
         Set-Busy $false
-        if ($script:installed) {$check.Enabled=$false;$action.Enabled=$false}
+        if ($script:installed) {$check.Enabled=$false;$action.Enabled=$false;$close.Text='Listo'}
     }
 }
 function Validate-App([string]$path, [string]$expectedVersion = '') {
@@ -169,7 +194,7 @@ function Wait-AppExit {
             Assert-UpdateActive
             return
         } catch [IO.IOException] {
-            $status.Text = 'Esperando a Nunvi. Cierra Ajustes; si usas una vista previa antigua, sal desde su icono de bandeja para continuar.'
+            $status.Text = 'Cerrando Nunvi para actualizar... Si tienes una ventana de edición abierta, ciérrala para continuar.'
         }
         [Windows.Forms.Application]::DoEvents()
         if ($script:cancelled -or [DateTime]::UtcNow -gt $end) {
@@ -184,6 +209,8 @@ function Read-AppVersion([string]$path) {
     return Read-ExecutableVersion $path
 }
 function Confirm-AppInstall {
+    # The update button explicitly authorizes downloading and restarting. First install keeps its consent dialog.
+    if ($Mode -eq 'Check') { return $true }
     return [Windows.Forms.MessageBox]::Show(
         "Se reiniciara Nunvi. Guarda antes cualquier texto que aun no hayas anadido a la bandeja.`n`nTus archivos guardados, recordatorios y ajustes se conservan.",
         'Instalar Nunvi', 'OKCancel', 'Information') -eq 'OK'
@@ -276,6 +303,11 @@ public static class NativeUpdateExit {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr hwnd, string name);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", EntryPoint="SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+    public static void DetachOwner(IntPtr hwnd) {
+        // Settings and the old app close during replacement; keep this updater alive.
+        SetWindowLongPtr(hwnd, -8, IntPtr.Zero);
+    }
     public static void Request() {
         uint message = RegisterWindowMessage("DynamicBar.NativePreview.UpdateExit.v1");
         if (message == 0) return;
@@ -310,18 +342,29 @@ public static class NativeUpdateExit {
     $status.SetBounds(24, 164, 430, 70)
     $status.Text = if ($Mode -eq 'Install') {
         'Se instalara para tu usuario, sin permisos de administrador. El acceso de Inicio abrira siempre la misma app.'
-    } else { 'Busca una version nueva cuando quieras. Solo se reinicia la barra cuando eliges instalar.' }
+    } else { 'Buscaremos la version mas reciente. Actualizar reinicia Nunvi; guarda antes tus cambios pendientes.' }
     $progress = [Windows.Forms.ProgressBar]::new()
     $progress.SetBounds(24, 242, 430, 6)
     $check = [Windows.Forms.Button]::new(); $check.Text = 'Buscar'
     $check.SetBounds(24, 273, 90, 34)
     $action = [Windows.Forms.Button]::new()
-    $action.Text = if ($Mode -eq 'Install') { 'Instalar' } else { 'Instalar y reiniciar' }
+    $action.Text = if ($Mode -eq 'Install') { 'Instalar' } else { 'Actualizar y reiniciar' }
     $action.SetBounds(124, 273, 204, 34)
     $action.Enabled = $Mode -eq 'Install'
     $close = [Windows.Forms.Button]::new(); $close.Text = 'Cerrar'
     $close.SetBounds(338, 273, 116, 34)
     $form.Controls.AddRange(@($heading,$versionLabel,$keyLabel,$keyBox,$status,$progress,$check,$action,$close))
+    if ($Mode -eq 'Check') {
+        $form.ClientSize=[Drawing.Size]::new(480,370)
+        $restartNote=[Windows.Forms.Label]::new()
+        $restartNote.Text='Actualizar reinicia Nunvi. Guarda antes textos y ajustes pendientes.'
+        $restartNote.SetBounds(24,244,430,34)
+        $form.Controls.Add($restartNote)
+        $progress.SetBounds(24,286,430,6)
+        $check.SetBounds(24,313,90,34);$action.SetBounds(124,313,204,34);$close.SetBounds(338,313,116,34)
+        $form.AcceptButton=$action
+    }
+
     if ($Mode -eq 'Install') {
         $form.ClientSize=[Drawing.Size]::new(480,575)
         $policy=[Windows.Forms.TextBox]::new()
@@ -359,6 +402,34 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
         $form.Controls.AddRange(@($policy,$lyricsChoice,$startupChoice,$startupNote))
     }
     if ($Mode -eq 'Install') { $keyBox.Visible = $false; $keyLabel.Visible = $false; $check.Visible = $false }
+    $changeKey = [Windows.Forms.LinkLabel]::new()
+    $changeKey.Text='Cambiar clave de beta'
+    $changeKey.SetBounds(24,94,430,24)
+    $changeKey.Visible=$false
+    $form.Controls.Add($changeKey)
+    $form.BackColor=[Drawing.Color]::FromArgb(29,30,36)
+    $form.ForeColor=[Drawing.Color]::FromArgb(239,238,234)
+    foreach ($button in @($check,$action,$close)) {
+        $button.FlatStyle='Flat'
+        $button.FlatAppearance.BorderSize=0
+        $button.BackColor=[Drawing.Color]::FromArgb(44,45,54)
+        $button.ForeColor=$form.ForeColor
+    }
+    $action.BackColor=[Drawing.Color]::FromArgb(239,238,234)
+    $action.ForeColor=$form.BackColor
+    $keyBox.BackColor=[Drawing.Color]::FromArgb(39,40,48)
+    $keyBox.ForeColor=$form.ForeColor
+    $keyBox.BorderStyle='FixedSingle'
+    $changeKey.LinkColor=[Drawing.Color]::FromArgb(162,200,229)
+    $changeKey.ActiveLinkColor=$changeKey.LinkColor
+    $changeKey.Add_LinkClicked({
+        if (!$script:busy) {
+            $changeKey.Visible=$false
+            $keyLabel.Visible=$true;$keyBox.Visible=$true
+            $status.SetBounds(24,164,430,70)
+            $keyBox.Focus();$keyBox.SelectAll()
+        }
+    })
     $savedKey = Join-Path $stateDir 'access.bin'
     if ([IO.File]::Exists($savedKey)) {
         try {
@@ -368,35 +439,13 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
         } catch { $status.Text = 'No se pudo leer la clave guardada. Introducela otra vez.' }
     }
     $script:installed = $false
-    $check.Add_Click({
-        if ($script:busy) { return }
-        Set-Busy $true
-        $script:release = $null; $script:verifiedKey = $null
-        try {
-            $key = $keyBox.Text.Trim()
-            if ($key.Length -lt 32 -or $key.Length -gt 512 -or $key -match '[\r\n]') { throw 'Introduce la clave de la beta para buscar actualizaciones.' }
-            $status.Text = 'Buscando una version nueva...'; $progress.Value = 0
-            $effectiveVersion = $CurrentVersion
-            if ([IO.File]::Exists($target)) {
-                $installedVersion = Read-AppVersion $target
-                if (Test-NewerVersion $installedVersion $effectiveVersion) { $effectiveVersion = $installedVersion }
-            }
-            $release = Read-Release (Fetch 'native/latest.json' $key 16384)
-            Save-Key $key
-            $script:verifiedKey = $key
-            if (Test-NewerVersion $release.version $effectiveVersion) {
-                $script:release = $release
-                $status.Text = "Disponible: Nunvi $($release.version)."
-                if ($release.PSObject.Properties['notes']) { $status.Text += "`n" + $release.notes }
-            } else { $status.Text = "Estas al dia. Nunvi $effectiveVersion es tu version actual." }
-        } catch { $status.Text = $_.Exception.Message }
-        finally { Set-Busy $false }
-    })
+    $check.Add_Click({ Find-Update })
     $keyBox.Add_TextChanged({ if (!$script:busy) { $script:release = $null; $script:verifiedKey = $null; $action.Enabled = $Mode -eq 'Install' } })
     $action.Add_Click({
         if ($script:busy) { return }
         Set-Busy $true
         try {
+            [NativeUpdateExit]::DetachOwner($form.Handle)
             if ($Mode -eq 'Install') {
                 $release = [pscustomobject]@{ version=$CurrentVersion; size=(Get-Item -LiteralPath $Source).Length; sha256=(Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash }
                 Install-App $Source $release
@@ -413,6 +462,18 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
     })
     $close.Add_Click({ if ($script:busy) { $script:cancelled = $true } else { $form.Close() } })
     $form.Add_FormClosing({ param($sender, $eventArgs) if ($script:busy) { $eventArgs.Cancel = $true; $script:cancelled = $true } })
+    $form.Add_Shown({
+        if ($Mode -eq 'Check') {
+            if ($keyBox.Text.Trim().Length -ge 32) {
+                $keyLabel.Visible=$false;$keyBox.Visible=$false;$changeKey.Visible=$true
+                $status.SetBounds(24,130,430,104)
+                Find-Update
+            } else {
+                $status.Text='Introduce la clave de beta una vez y pulsa Buscar. Se recordara en este equipo.'
+                $keyBox.Focus()
+            }
+        }
+    })
     $windowScript=Join-Path $PSScriptRoot 'window.ps1'
     if (![IO.File]::Exists($windowScript)) {$windowScript=Join-Path $PSScriptRoot '../scripts/window.ps1'}
     . $windowScript

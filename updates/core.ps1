@@ -185,7 +185,7 @@ function Get-LyricsPreference([string]$directory) {
         $magic=[Text.Encoding]::ASCII.GetString($bytes,0,8)
         if ($magic -ceq 'DBPREFS1' -and $bytes.Length -eq 9) { $legacy=1 }
         elseif ($magic -ceq 'DBPREFS2' -and $bytes.Length -eq 10) { $legacy=2; $appearance=$bytes[9] }
-        elseif ($magic -ceq 'DBPREFS3' -and $bytes.Length -eq 11 -and $bytes[10] -le 7) { $appearance=$bytes[9]; $enabled=($bytes[10] -band 1) -eq 1; $captureFlags=$bytes[10] -band 6 }
+        elseif ($magic -ceq 'DBPREFS3' -and $bytes.Length -eq 11 -and $bytes[10] -le 15) { $appearance=$bytes[9]; $enabled=($bytes[10] -band 1) -eq 1; $captureFlags=$bytes[10] -band 14 }
         else { throw 'Ajustes no reconocidos; no se modifican.' }
         $flags=$bytes[8]
         if (($flags -band 128) -ne 0 -or (($flags -shr 4) -band 3) -eq 3 -or ($appearance -band $(if ($legacy -eq 2) {240} else {128})) -ne 0) { throw 'Opciones no reconocidas; no se modifican.' }

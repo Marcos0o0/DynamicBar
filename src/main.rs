@@ -15,6 +15,8 @@ mod draw;
 #[cfg(windows)]
 mod duration_dialog;
 #[cfg(windows)]
+mod edge_hint;
+#[cfg(windows)]
 mod file_tools;
 #[cfg(windows)]
 mod frame_clock;
@@ -190,6 +192,7 @@ fn check(trace_motion: bool) -> windows::core::Result<()> {
     assert!(!demo.track.as_ref().unwrap().playing);
     assert_eq!(demo.volume, Some(62));
     frame_clock::check()?;
+    edge_hint::check()?;
     draw::check()?;
     draw::check_control_art()?;
     lyric_view::check()?;

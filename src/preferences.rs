@@ -105,6 +105,7 @@ pub struct Preferences {
     pub lyrics_enabled: bool,
     pub clipboard_enabled: bool,
     pub notifications_enabled: bool,
+    pub notifications_private: bool,
     pub corner_rounding: u8,
 }
 impl Default for Preferences {
@@ -123,6 +124,7 @@ impl Default for Preferences {
             lyrics_enabled: true,
             clipboard_enabled: true,
             notifications_enabled: true,
+            notifications_private: false,
             corner_rounding: 0,
         }
     }
@@ -161,7 +163,7 @@ impl Preferences {
             || (bytes[8] >> 4) & 3 == 3
             || appearance && bytes[9] & !15 != 0
             || current && bytes[9] & !127 != 0
-            || current && bytes[10] > 7
+            || current && bytes[10] > 15
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -196,6 +198,7 @@ impl Preferences {
             lyrics_enabled: !current || bytes[10] & 1 != 0,
             clipboard_enabled: !current || bytes[10] & 2 == 0,
             notifications_enabled: !current || bytes[10] & 4 == 0,
+            notifications_private: current && bytes[10] & 8 != 0,
         })
     }
     pub fn save(self, directory: &Path) -> io::Result<()> {
@@ -225,7 +228,8 @@ impl Preferences {
                 | (u8::from(self.auto_hide) << 6)])?;
             file.write_all(&[u8::from(self.lyrics_enabled)
                 | (u8::from(!self.clipboard_enabled) << 1)
-                | (u8::from(!self.notifications_enabled) << 2)])?;
+                | (u8::from(!self.notifications_enabled) << 2)
+                | (u8::from(self.notifications_private) << 3)])?;
             file.sync_all()?;
             drop(file);
             fs::rename(&temporary, directory.join("preferences.db"))

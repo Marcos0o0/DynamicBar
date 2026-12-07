@@ -375,3 +375,24 @@ fn auto_hide_is_opt_in_and_survives_saving_other_choices() {
     assert_eq!(Preferences::load(&root).unwrap(), next);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn notice_privacy_defaults_to_visible_and_is_saved_independently() {
+    let root = fixture();
+    assert!(!Preferences::default().notifications_private);
+    let private = Preferences {
+        notifications_private: true,
+        auto_hide: true,
+        ..Preferences::default()
+    };
+    private.save(&root).unwrap();
+    assert_eq!(Preferences::load(&root).unwrap(), private);
+    let visible = Preferences {
+        notifications_private: false,
+        lyrics_enabled: false,
+        ..private
+    };
+    visible.save(&root).unwrap();
+    assert_eq!(Preferences::load(&root).unwrap(), visible);
+    fs::remove_dir_all(root).unwrap();
+}

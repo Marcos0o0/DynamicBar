@@ -30,6 +30,9 @@ try {
     [IO.File]::WriteAllBytes($initial.Path,([Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]3+[byte]112+[byte]7))
     Set-LyricsPreference $root $false | Out-Null
     Assert ([IO.File]::ReadAllBytes($initial.Path)[9] -eq 112) 'Installer lost auto-hide or corner rounding'
+    [IO.File]::WriteAllBytes($initial.Path,([Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]3+[byte]112+[byte]15))
+    Set-LyricsPreference $root $false | Out-Null
+    Assert ([IO.File]::ReadAllBytes($initial.Path)[10] -eq 14) 'Installer lost notification privacy or capture opt-outs'
     [IO.File]::WriteAllBytes($initial.Path,[byte[]](1,2,3))
     $failed=$false
     try { Set-LyricsPreference $root $false | Out-Null } catch { $failed=$true }

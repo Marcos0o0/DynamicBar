@@ -289,3 +289,32 @@ fn hidden_rail_only_reveals_at_its_own_edge() {
     assert!(!Dock::Top.reveal_hit(b, (-70, 210), 4));
     assert!(!Dock::Left.reveal_hit(b, (-100, 312), 4));
 }
+
+#[test]
+fn hidden_hint_is_small_centered_and_inside_its_activation_edge() {
+    let bounds = Bounds {
+        x: -800,
+        y: 120,
+        width: 64,
+        height: 112,
+    };
+    for dpi in [96, 144, 192] {
+        for dock in [Dock::Top, Dock::Left, Dock::Right] {
+            let hint = dock.hint_bounds(bounds, dpi);
+            assert!(hint.width > 0 && hint.height > 0);
+            assert!(hint.x >= bounds.x && hint.y >= bounds.y);
+            assert!(hint.x + hint.width <= bounds.x + bounds.width);
+            assert!(hint.y + hint.height <= bounds.y + bounds.height);
+            assert!(dock.reveal_hit(
+                bounds,
+                (hint.x + hint.width / 2, hint.y + hint.height / 2),
+                hint.width.min(hint.height)
+            ));
+            if dock == Dock::Top {
+                assert_eq!(hint.y, bounds.y);
+            } else {
+                assert_eq!(hint.y + hint.height / 2, bounds.y + bounds.height / 2);
+            }
+        }
+    }
+}

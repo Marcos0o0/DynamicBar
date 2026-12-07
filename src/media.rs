@@ -766,6 +766,39 @@ impl Drop for ThumbnailRead {
     }
 }
 
+pub(crate) fn cover_from_icon(
+    icon: windows::Win32::UI::WindowsAndMessaging::HICON,
+) -> Result<Cover> {
+    unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let source = factory.CreateBitmapFromHICON(icon)?;
+        let (mut width, mut height) = (0, 0);
+        source.GetSize(&mut width, &mut height)?;
+        if width == 0 || height == 0 || width.max(height) > 256 {
+            return Err(windows::core::Error::from_hresult(
+                windows::Win32::Foundation::E_INVALIDARG,
+            ));
+        }
+        let converter = factory.CreateFormatConverter()?;
+        converter.Initialize(
+            &source,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )?;
+        let mut pixels = vec![0; (width * height * 4) as usize];
+        converter.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
+        Ok(Cover {
+            width,
+            height,
+            pixels,
+        })
+    }
+}
+
 pub(crate) fn decode_cover(bytes: &[u8]) -> Result<Cover> {
     // WIC holds a pointer to bytes until its stream is released below.
     unsafe {

@@ -303,6 +303,7 @@ struct App {
     fullscreen_hidden: bool,
     snooze: dynamicbar_native_preview::snooze::Snooze,
     visibility_timer: bool,
+    edge_hint: Option<crate::edge_hint::EdgeHint>,
     auto_hidden: bool,
     auto_hide_since: Option<Instant>,
     tray: Option<Tray>,
@@ -457,6 +458,7 @@ impl App {
             fullscreen_hidden: false,
             snooze: Default::default(),
             visibility_timer: false,
+            edge_hint: None,
             auto_hidden: false,
             auto_hide_since: None,
             tray,
@@ -1388,6 +1390,7 @@ impl App {
             self.notices_panel = crate::notification_ui::embedded(self.hwnd, false).ok();
         }
         if let Some(panel) = &self.notices_panel {
+            panel.set_privacy(self.preferences.notifications_private);
             panel.configure_capture(
                 self.preferences.notifications_enabled,
                 self.view == View::Notices,
@@ -1460,6 +1463,7 @@ impl App {
             .remaining(dynamicbar_native_preview::reminders::unix_now())
             .is_some()
         {
+            self.auto_hidden = false;
             self.set_suppressed(true);
             return;
         }
@@ -1519,6 +1523,11 @@ impl App {
     }
 
     fn set_suppressed(&mut self, hidden: bool) {
+        if (!hidden || !self.auto_hidden)
+            && let Some(hint) = &self.edge_hint
+        {
+            hint.hide();
+        }
         if self.fullscreen_hidden == hidden {
             return;
         }
@@ -1570,6 +1579,14 @@ impl App {
             }
             self.halo_timer = false;
             self.refresh_countdown();
+            if self.auto_hidden && self.interactive {
+                if self.edge_hint.is_none() {
+                    self.edge_hint = crate::edge_hint::EdgeHint::new(self.hwnd).ok();
+                }
+                if let (Some(hint), Some((bounds, dpi))) = (&self.edge_hint, self.layout) {
+                    let _ = hint.show(bounds, self.current_dock(), dpi);
+                }
+            }
         } else {
             self.refresh_countdown();
             self.check_lyrics();
@@ -2516,6 +2533,7 @@ impl App {
     }
 
     fn close(&mut self) {
+        self.edge_hint.take();
         if let Some(panel) = &self.mixer_panel {
             panel.show(false);
         }
@@ -5757,8 +5775,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             _ if message !=0 && message==app.open_message => app.open(true),
             _ if message != 0
                 && message == crate::updates::exit_message()
-                && !app.demo
-                && unsafe { IsWindowEnabled(app.hwnd) }.as_bool() => app.close(),
+                && !app.demo => {
+                    if unsafe { IsWindowEnabled(app.hwnd) }.as_bool() {
+                        app.close();
+                    } else {
+                        let settings = HWND(unsafe { GetPropW(app.hwnd, w!("Nunvi.Settings.Dialog.v1")) }.0);
+                        if !settings.is_invalid() && unsafe { GetAncestor(settings, GA_ROOTOWNER) } == app.hwnd {
+                            let _ = unsafe { PostMessageW(Some(settings), WM_COMMAND, WPARAM(IDCANCEL.0 as usize), LPARAM(0)) };
+                        }
+                    }
+                },
             _ if message != 0 && message == app.taskbar_created => {
                 if let Some(tray) = &app.tray {
                     let _ = tray.add();

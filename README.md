@@ -2,7 +2,7 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Código **0.4.11** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Código **0.4.13** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Bandeja, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
 
 **Notificaciones de otras apps:** recepción automática con permiso de Windows; al abrir la sección se solicita si falta. Se puede desactivar desde Ajustes → Copias y notificaciones. El EXE permite intentar la recepción sin identidad de paquete, como el puente de Electron; si no hay suscripción a eventos utiliza consulta cada tres segundos, solo mientras está activado. Windows puede denegar el acceso o no admitirlo en ese equipo; la recepción real sigue pendiente de prueba manual. La demo no lee notificaciones reales. El historial anterior se ignora y el contenido está oculto inicialmente.
 
@@ -64,3 +64,9 @@ Bloque local **0.4.4**: cambio de tamaño compacto con resorte amortiguado; glow
 0.4.10: Notificaciones identifica la app por su logo local cuando Windows lo facilita, tanto en el aviso breve como en la lista; fallback de inicial/campana. La campana azul con contador y ayuda al pasar el puntero sustituye al punto sin etiqueta. Iconos cacheados en memoria; no se consulta internet ni se revela contenido privado para identificarlos.
 
 0.4.11: lateral cerrado de 64 px, solo portada y campana; Ajustes en Apariencia, Uso y Sistema. Uso → Ocultar hasta acercar el cursor al borde es opcional, conserva una zona de activación de 4 px y oculta tras 650 ms fuera de la barra cerrada. No oculta durante arrastre, menús, ajustes o controles capturados.
+
+0.4.13: al abrir Actualizaciones busca con la clave guardada, oculta esa clave tras Cambiar clave y ofrece Actualizar y reiniciar sin una segunda confirmación. Ajustes puede cerrarse al reiniciar desde el actualizador; cambios sin guardar se descartan. Primera instalación conserva su confirmación y opciones de privacidad.
+
+Al ocultarse por proximidad conserva una pequeña píldora de 36 × 4 DIP junto al borde, vertical en los laterales. No contiene información, no captura clics ni foco y desaparece al revelar la barra. No se muestra al ocultar por pantalla completa o por un rato.
+
+La 0.4.13 también simplifica Notificaciones: filas con icono, app y título, contenido visible de forma predeterminada y privacidad en Ajustes → Uso. Sin botón Mostrar ni recuento de la sesión. Iconos locales de Windows con fallback a AppsFolder para apps de escritorio.
