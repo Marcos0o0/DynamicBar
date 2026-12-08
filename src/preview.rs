@@ -564,6 +564,7 @@ pub fn render(folder: &Path) -> Result<()> {
                     notices.layout(width, height, 96)?;
                     notices.show(!compact && view == View::Notices);
                     if scene == "notices-reading" {
+                        SendMessageW(notices.hwnd(), WM_COMMAND, Some(WPARAM(1128)), None);
                         SendMessageW(
                             GetDlgItem(Some(notices.hwnd()), 1111)?,
                             BM_CLICK,

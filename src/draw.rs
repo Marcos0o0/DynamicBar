@@ -215,6 +215,7 @@ fn format(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ControlKind {
     Surface,
+    NotificationRow,
     Play,
     Previous,
     Next,
@@ -993,7 +994,14 @@ impl Renderer {
                     self.circle(cx, cy, w.min(h) / 2.0 - 2.0 * scale);
                 } else {
                     self.canvas.FillRoundedRectangle(
-                        &rounded(rect(0.0, 0.0, w, h), h * 0.38),
+                        &rounded(
+                            rect(0.0, 0.0, w, h),
+                            if style.kind == ControlKind::NotificationRow {
+                                h * 0.18
+                            } else {
+                                h * 0.38
+                            },
+                        ),
                         &self.brush,
                     );
                 }
