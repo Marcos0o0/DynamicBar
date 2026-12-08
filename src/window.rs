@@ -4021,7 +4021,7 @@ fn draft_action(hwnd: HWND, action: u32) {
             MessageBoxW(
                 Some(hwnd),
                 windows::core::PCWSTR(text.as_ptr()),
-                w!("Borrador de Bandeja"),
+                w!("Borrador de Guardados"),
                 MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
             ) == IDYES
         }
@@ -4057,12 +4057,12 @@ fn draft_action(hwnd: HWND, action: u32) {
                 }
                 Ok(Some((
                     Some(saved),
-                    "Borrador recuperado · Guardar lo añade a Bandeja",
+                    "Borrador recuperado · Guardar lo añade a Guardados",
                 )))
             }
             shelf_ui::DRAFT_CLEAR => {
                 if !confirm(
-                    "¿Descartar el borrador guardado en este equipo? El texto del campo y el contenido de Bandeja se conservan.",
+                    "¿Descartar el borrador guardado en este equipo? El texto del campo y el contenido de Guardados se conservan.",
                 ) {
                     return Ok(None);
                 }
@@ -4183,7 +4183,7 @@ fn shelf_more_menu(hwnd: HWND, point: Option<POINT>) -> Option<u32> {
                 menu,
                 MF_STRING,
                 shelf_ui::REOPEN as usize,
-                w!("Reintentar abrir Bandeja"),
+                w!("Reintentar abrir Guardados"),
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         }
@@ -4317,20 +4317,20 @@ fn shelf_more_menu(hwnd: HWND, point: Option<POINT>) -> Option<u32> {
             menu,
             flag(transfer && !editing),
             crate::transfer_ui::EXPORT as usize,
-            w!("Exportar Bandeja…"),
+            w!("Exportar Guardados…"),
         );
         let _ = AppendMenuW(
             menu,
             flag(transfer && !editing),
             crate::transfer_ui::IMPORT as usize,
-            w!("Importar Bandeja…"),
+            w!("Importar Guardados…"),
         );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(
             menu,
             flag(item.is_some() && !editing),
             shelf_ui::REMOVE as usize,
-            w!("Retirar de Bandeja\tSupr"),
+            w!("Retirar de Guardados\tSupr"),
         );
         let _ = AppendMenuW(
             menu,
@@ -4397,7 +4397,7 @@ fn change_pending_reminders(hwnd: HWND, postpone: bool) {
         return;
     }
     let prompt = format!(
-        "¿{} {} recordatorios vencidos?\n\nIncluye los ocultos por filtros o búsqueda. El contenido seguirá guardado en Bandeja. Los recordatorios futuros no cambiarán.",
+        "¿{} {} recordatorios vencidos?\n\nIncluye los ocultos por filtros o búsqueda. El contenido seguirá guardado en Guardados. Los recordatorios futuros no cambiarán.",
         if postpone {
             "Posponer diez minutos estos"
         } else {
@@ -4426,7 +4426,7 @@ fn change_pending_reminders(hwnd: HWND, postpone: bool) {
             .shelf
             .store
             .as_mut()
-            .ok_or_else(|| std::io::Error::other("Bandeja no disponible"))
+            .ok_or_else(|| std::io::Error::other("Guardados no disponible"))
             .and_then(|store| store.remind_batch(&snapshot, due));
         app.update_reminders(false);
         match result {
@@ -4574,7 +4574,7 @@ fn reminder_menu(hwnd: HWND, point: Option<POINT>) -> Option<(u32, Option<Item>)
             ),
             (
                 507,
-                w!("Ver toda la bandeja"),
+                w!("Ver todo lo guardado"),
                 dynamicbar_native_preview::shelf::View::All,
             ),
         ] {
@@ -5137,7 +5137,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                                 app.shelf.store.as_ref().map(|s| s.items().to_vec())
                             })
                         })
-                        .ok_or_else(|| std::io::Error::other("Bandeja no disponible"))?;
+                        .ok_or_else(|| std::io::Error::other("Guardados no disponible"))?;
                     dynamicbar_native_preview::shelf_transfer::export(&path, &items)?;
                     return Ok(Some(format!(
                         "Exportados {} elementos · los archivos originales no se incluyen",
@@ -5149,7 +5149,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     let slot = slot.borrow();
                     slot.as_ref()
                         .and_then(|app| app.shelf.store.as_ref())
-                        .ok_or_else(|| std::io::Error::other("Bandeja no disponible"))?
+                        .ok_or_else(|| std::io::Error::other("Guardados no disponible"))?
                         .preview_import(&items, dynamicbar_native_preview::reminders::unix_now())
                 })?;
                 if preview.added == 0 {
@@ -5160,7 +5160,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     MessageBoxW(
                         Some(hwnd),
                         windows::core::PCWSTR(message.as_ptr()),
-                        w!("Importar Bandeja"),
+                        w!("Importar Guardados"),
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
                     )
                 } != IDYES
@@ -5171,12 +5171,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     let mut slot = slot.borrow_mut();
                     let app = slot
                         .as_mut()
-                        .ok_or_else(|| std::io::Error::other("Bandeja no disponible"))?;
+                        .ok_or_else(|| std::io::Error::other("Guardados no disponible"))?;
                     let added = app
                         .shelf
                         .store
                         .as_mut()
-                        .ok_or_else(|| std::io::Error::other("Bandeja no disponible"))?
+                        .ok_or_else(|| std::io::Error::other("Guardados no disponible"))?
                         .import(items)?;
                     app.shelf.view = dynamicbar_native_preview::shelf::View::All;
                     app.shelf.kind = None;
@@ -5184,7 +5184,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     Ok::<_, std::io::Error>(added)
                 })?;
                 Ok(Some(if added == 0 {
-                    "No había elementos nuevos · Bandeja conservada".into()
+                    "No había elementos nuevos · Guardados conservado".into()
                 } else {
                     format!("Importados {added} elementos · contenido anterior conservado")
                 }))

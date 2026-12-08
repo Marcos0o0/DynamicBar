@@ -1728,7 +1728,7 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                         crate::panel::View::Music => "Música",
                         crate::panel::View::Time => "Tiempo",
                         crate::panel::View::Copies => "Copias",
-                        crate::panel::View::Shelf => "Bandeja",
+                        crate::panel::View::Shelf => "Guardados",
                         crate::panel::View::Notices => "Notificaciones",
                         crate::panel::View::System => "Equipo",
                     };
@@ -2534,6 +2534,52 @@ pub fn check_seek() -> Result<()> {
         })();
         let _ = DestroyWindow(parent);
         let _ = UnregisterClassW(class, Some(instance));
+        result
+    }
+}
+
+pub(crate) unsafe extern "system" fn reader_list_input(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    subclass_id: usize,
+    command_id: usize,
+) -> LRESULT {
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    unsafe {
+        if msg == WM_ERASEBKGND {
+            let mut area = RECT::default();
+            let _ = GetClientRect(hwnd, &mut area);
+            crate::controls::paint_backdrop(
+                hwnd,
+                windows::Win32::Graphics::Gdi::HDC(w.0 as *mut _),
+                &area,
+            );
+            return LRESULT(1);
+        }
+        if msg == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(hwnd, Some(reader_list_input), subclass_id);
+        }
+        if msg == WM_GETDLGCODE && w.0 == 0x0d {
+            return LRESULT(4);
+        }
+        if msg == WM_KEYDOWN && w.0 == 0x0d {
+            if let Ok(parent) = GetParent(hwnd) {
+                SendMessageW(parent, WM_COMMAND, Some(WPARAM(command_id)), None);
+            }
+            return LRESULT(0);
+        }
+        let result = DefSubclassProc(hwnd, msg, w, l);
+        if msg == WM_LBUTTONUP {
+            let hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, None, Some(l)).0 as u32;
+            if hit >> 16 == 0
+                && SendMessageW(hwnd, LB_GETCURSEL, None, None).0 >= 0
+                && let Ok(parent) = GetParent(hwnd)
+            {
+                SendMessageW(parent, WM_COMMAND, Some(WPARAM(command_id)), None);
+            }
+        }
         result
     }
 }

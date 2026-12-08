@@ -349,7 +349,7 @@ impl ShelfUi {
         };
         let (store, error) = match result {
             Ok(s) => (Some(s), None),
-            Err(e) => (None, Some(format!("Bandeja bloqueada: {e}"))),
+            Err(e) => (None, Some(format!("Guardados bloqueado: {e}"))),
         };
         let section = store
             .as_ref()
@@ -358,7 +358,7 @@ impl ShelfUi {
             kind: None,
             filter_button: button(w!("Todos ▾"), TYPE_FILTER)?,
             section_button: button(w!("Música"), SECTION)?,
-            shelf_button: button(w!("Bandeja"), SECTION_SHELF)?,
+            shelf_button: button(w!("Guardados"), SECTION_SHELF)?,
             reminder_button: button(w!("Recordar ▾"), REMIND)?,
             view: View::All,
             searching: false,
@@ -438,7 +438,7 @@ impl ShelfUi {
         crate::controls::add_tooltips(
             parent,
             &[
-                (ui.search_button, w!("Buscar en la bandeja · Ctrl+F")),
+                (ui.search_button, w!("Buscar en Guardados · Ctrl+F")),
                 (
                     ui.buttons[3],
                     w!("Acciones del elemento · Shift+F10 desde la lista"),
@@ -448,7 +448,7 @@ impl ShelfUi {
                     w!("Mostrar todo, textos, enlaces o archivos"),
                 ),
                 (ui.section_button, w!("Música · Ctrl+1")),
-                (ui.shelf_button, w!("Bandeja · Ctrl+2")),
+                (ui.shelf_button, w!("Guardados · Ctrl+2")),
             ],
         );
         for label in [ui.status, ui.input_label, ui.search_label] {
@@ -484,9 +484,9 @@ impl ShelfUi {
             }
         }
         for (id, name) in [
-            (LIST as i32, "Contenido guardado en Bandeja"),
+            (LIST as i32, "Contenido guardado en Guardados"),
             (INPUT as i32, "Texto o enlace para guardar"),
-            (SEARCH_INPUT as i32, "Buscar en Bandeja"),
+            (SEARCH_INPUT as i32, "Buscar en Guardados"),
         ] {
             let _ = crate::dialog_theme::accessible_name(parent, id, name);
         }
@@ -887,7 +887,7 @@ impl ShelfUi {
         crate::controls::select_tab(
             self.shelf_button,
             view == crate::panel::View::Shelf,
-            "Bandeja",
+            "Guardados",
         );
     }
     pub fn context_anchor(&self, screen: Option<POINT>) -> Option<POINT> {
@@ -974,11 +974,11 @@ impl ShelfUi {
             Ok(store) => {
                 self.store = Some(store);
                 self.error = None;
-                self.refresh(Some("Bandeja recuperada · borrador conservado"));
+                self.refresh(Some("Guardados disponible · borrador conservado"));
                 true
             }
             Err(error) => {
-                self.error = Some(format!("Bandeja no disponible: {error}"));
+                self.error = Some(format!("Guardados no disponible: {error}"));
                 self.refresh(None);
                 false
             }
@@ -1019,7 +1019,7 @@ impl ShelfUi {
         let result = self
             .store
             .as_mut()
-            .ok_or_else(|| io::Error::other("Bandeja bloqueada."))
+            .ok_or_else(|| io::Error::other("Guardados bloqueado."))
             .and_then(|store| store.edit_text(id, &value));
         match result {
             Ok(()) => {
@@ -1056,7 +1056,7 @@ impl ShelfUi {
         let result = self
             .store
             .as_mut()
-            .ok_or_else(|| io::Error::other("Bandeja bloqueada."))
+            .ok_or_else(|| io::Error::other("Guardados bloqueado."))
             .and_then(Shelf::undo_remove);
         match result {
             Ok(id) => {
@@ -1101,7 +1101,7 @@ impl ShelfUi {
         let result = items.and_then(|items| {
             self.store
                 .as_mut()
-                .ok_or_else(|| io::Error::other("Bandeja bloqueada."))
+                .ok_or_else(|| io::Error::other("Guardados bloqueado."))
                 .and_then(|s| s.add(items))
         });
         let committed = result.is_ok();
@@ -1540,7 +1540,7 @@ pub fn check_search() -> Result<()> {
                 crate::dialog_theme::check_accessible_name(
                     parent,
                     LIST as i32,
-                    "Contenido guardado en Bandeja",
+                    "Contenido guardado en Guardados",
                 )?;
                 crate::dialog_theme::check_accessible_name(
                     parent,
@@ -1550,7 +1550,7 @@ pub fn check_search() -> Result<()> {
                 crate::dialog_theme::check_accessible_name(
                     parent,
                     SEARCH_INPUT as i32,
-                    "Buscar en Bandeja",
+                    "Buscar en Guardados",
                 )?;
                 ui.section = Section::Shelf;
                 ui.sync_save_enabled();

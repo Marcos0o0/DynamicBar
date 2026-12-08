@@ -207,7 +207,7 @@ impl Shelf {
                 let mut bytes = Vec::new();
                 file.take(MAX_STORE + 1).read_to_end(&mut bytes)?;
                 if bytes.len() as u64 > MAX_STORE {
-                    return Err(invalid("La bandeja supera 8 MiB."));
+                    return Err(invalid("El contenido guardado supera 8 MiB."));
                 }
                 shelf.decode(&bytes)?;
             }
@@ -231,7 +231,7 @@ impl Shelf {
     pub fn add(&mut self, items: Vec<Item>) -> io::Result<()> {
         if self.items.len() + items.len() > MAX_ITEMS {
             return Err(invalid(
-                "La bandeja admite 1000 elementos. Retira alguno antes de añadir más.",
+                "Guardados admite 1000 elementos. Retira alguno antes de añadir más.",
             ));
         }
         let mut next = self.items.clone();
@@ -257,7 +257,7 @@ impl Shelf {
         let index = next
             .iter()
             .position(|i| i.id == id)
-            .ok_or_else(|| invalid("El elemento ya no está en la bandeja."))?;
+            .ok_or_else(|| invalid("El elemento ya no está en Guardados."))?;
         let removed = next.remove(index);
         self.save(&next, self.section, self.next_id)?;
         self.items = next;
@@ -291,7 +291,7 @@ impl Shelf {
         }
         if 21 + next.iter().map(|item| 13 + item.value.len()).sum::<usize>() > MAX_STORE as usize {
             return Err(invalid(
-                "La bandeja supera 8 MiB. Retira contenido antes de añadir más.",
+                "El contenido guardado supera 8 MiB. Retira contenido antes de añadir más.",
             ));
         }
         Ok((next, id))
@@ -343,7 +343,7 @@ impl Shelf {
             .ok_or_else(|| invalid("No hay una retirada para deshacer."))?;
         if self.items.len() >= MAX_ITEMS {
             return Err(invalid(
-                "La bandeja está llena. No se retirará otro elemento para restaurar este.",
+                "Guardados está lleno. No se retirará otro elemento para restaurar este.",
             ));
         }
         let id = item.id;
@@ -377,7 +377,7 @@ impl Shelf {
         let item = next
             .iter_mut()
             .find(|i| i.id == id && i.kind == Kind::File)
-            .ok_or_else(|| invalid("Elige un archivo de la bandeja."))?;
+            .ok_or_else(|| invalid("Elige un archivo de Guardados."))?;
         *item = Item {
             id,
             reminder: item.reminder,
@@ -498,7 +498,7 @@ impl Shelf {
         }
         if bytes.len() as u64 > MAX_STORE {
             return Err(invalid(
-                "La bandeja supera 8 MiB. Retira contenido antes de añadir más.",
+                "El contenido guardado supera 8 MiB. Retira contenido antes de añadir más.",
             ));
         }
         let temp = self.directory.join("shelf.next");
@@ -515,7 +515,9 @@ impl Shelf {
     fn decode(&mut self, mut bytes: &[u8]) -> io::Result<()> {
         fn take<'a>(bytes: &mut &'a [u8], n: usize) -> io::Result<&'a [u8]> {
             if bytes.len() < n {
-                return Err(invalid("Bandeja incompleta; no se sobrescribirá."));
+                return Err(invalid(
+                    "Archivo de Guardados incompleto; no se sobrescribirá.",
+                ));
             }
             let (value, rest) = bytes.split_at(n);
             *bytes = rest;
@@ -523,7 +525,7 @@ impl Shelf {
         }
         if take(&mut bytes, 8)? != MAGIC {
             return Err(invalid(
-                "Formato de bandeja desconocido; no se sobrescribirá.",
+                "Formato de Guardados desconocido; no se sobrescribirá.",
             ));
         }
         self.section = match take(&mut bytes, 1)?[0] {
@@ -534,7 +536,7 @@ impl Shelf {
         self.next_id = u64::from_le_bytes(take(&mut bytes, 8)?.try_into().unwrap());
         let count = u32::from_le_bytes(take(&mut bytes, 4)?.try_into().unwrap()) as usize;
         if count > MAX_ITEMS || self.next_id == 0 {
-            return Err(invalid("Índice de bandeja no válido."));
+            return Err(invalid("Índice de Guardados no válido."));
         }
         for _ in 0..count {
             let id = u64::from_le_bytes(take(&mut bytes, 8)?.try_into().unwrap());
@@ -544,7 +546,7 @@ impl Shelf {
                 return Err(invalid("Elemento demasiado largo."));
             }
             let value = std::str::from_utf8(take(&mut bytes, len)?)
-                .map_err(|_| invalid("Texto de bandeja no válido."))?;
+                .map_err(|_| invalid("Texto de Guardados no válido."))?;
             let mut item = match kind {
                 0 | 1 => Item::text(value)?,
                 2 => Item::file(value.into())?,
@@ -560,13 +562,13 @@ impl Shelf {
                 || item.value != value
                 || (kind == 1 && item.kind != Kind::Link)
             {
-                return Err(invalid("Elemento de bandeja no válido."));
+                return Err(invalid("Elemento de Guardados no válido."));
             }
             item.id = id;
             self.items.push(item);
         }
         if !bytes.is_empty() {
-            return Err(invalid("Datos inesperados al final de la bandeja."));
+            return Err(invalid("Datos inesperados al final de Guardados."));
         }
         Ok(())
     }

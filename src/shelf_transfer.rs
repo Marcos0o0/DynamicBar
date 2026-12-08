@@ -9,7 +9,7 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
-        "Copia de Bandeja no válida o incompatible.",
+        "Copia de Guardados no válida o incompatible.",
     )
 }
 

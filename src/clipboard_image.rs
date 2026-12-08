@@ -149,7 +149,7 @@ pub fn pick_save(owner: HWND) -> std::io::Result<Option<PathBuf>> {
         nFilterIndex: 1,
         lpstrFile: PWSTR(buffer.as_mut_ptr()),
         nMaxFile: buffer.len() as u32,
-        lpstrTitle: w!("Guardar imagen nueva y añadirla a Bandeja"),
+        lpstrTitle: w!("Guardar imagen nueva y añadirla a Guardados"),
         lpstrDefExt: w!("png"),
         Flags: OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
         ..Default::default()

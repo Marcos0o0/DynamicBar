@@ -37,6 +37,9 @@ const CLEANUP: i32 = 965;
 const UNDO: i32 = 966;
 const VISIBLE: i32 = 967;
 const MORE: i32 = 969;
+const BACK: i32 = 970;
+const OPEN_DETAIL: i32 = 971;
+const DETAIL_TYPE: i32 = 972;
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
 pub const EMBED_SAVE_MESSAGE: u32 = WM_APP + 70;
 pub const EMBED_CLOSE_MESSAGE: u32 = WM_APP + 72;
@@ -49,6 +52,7 @@ struct Context {
     ids: Vec<u64>,
     saved: Option<Item>,
     filter: Filter,
+    reading: bool,
 }
 
 pub struct Embedded {
@@ -65,6 +69,7 @@ pub fn embedded(owner: HWND, demo: bool) -> Result<Embedded> {
         ids: vec![],
         saved: None,
         filter: Filter::All,
+        reading: false,
     });
     let mut template = template();
     template[0] =
@@ -112,6 +117,29 @@ impl Embedded {
             }
         }
         self.context.dpi = dpi;
+        unsafe {
+            if let Ok(source) = GetDlgItem(
+                Some(self.context.owner),
+                crate::controls::SOURCE_SELECT as i32,
+            ) {
+                let font = SendMessageW(source, WM_GETFONT, None, None);
+                if font.0 != 0 {
+                    SendMessageW(
+                        GetDlgItem(Some(self.hwnd), CONTENT)?,
+                        WM_SETFONT,
+                        Some(WPARAM(font.0 as usize)),
+                        None,
+                    );
+                }
+            }
+
+            SendMessageW(
+                GetDlgItem(Some(self.hwnd), LIST)?,
+                LB_SETITEMHEIGHT,
+                Some(WPARAM(0)),
+                Some(LPARAM(s(64) as isize)),
+            );
+        }
         arrange(self.hwnd, &self.context)?;
         Ok(())
     }
@@ -218,17 +246,45 @@ fn selected_entry(
             .cloned()
     })
 }
+fn entry_kind(entry: &dynamicbar_native_preview::clips::Entry) -> &'static str {
+    if entry.image.is_some() {
+        "Imagen"
+    } else if dynamicbar_native_preview::shelf::is_web_link(&entry.text) {
+        "Enlace"
+    } else {
+        "Texto"
+    }
+}
 fn selection(hwnd: HWND, context: &Context) {
     let entry = selected_entry(hwnd, context);
     let picture = entry.as_ref().and_then(|e| e.image.as_ref());
-    unsafe {
-        if let Ok(control) = GetDlgItem(Some(hwnd), CONTENT) {
-            let _ = ShowWindow(control, if picture.is_some() { SW_HIDE } else { SW_SHOW });
+    if !context.embedded {
+        unsafe {
+            if let Ok(control) = GetDlgItem(Some(hwnd), CONTENT) {
+                let _ = ShowWindow(control, if picture.is_some() { SW_HIDE } else { SW_SHOW });
+            }
+            if let Ok(control) = GetDlgItem(Some(hwnd), PREVIEW) {
+                let _ = ShowWindow(control, if picture.is_some() { SW_SHOW } else { SW_HIDE });
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(control), None, true);
+            }
         }
-        if let Ok(control) = GetDlgItem(Some(hwnd), PREVIEW) {
-            let _ = ShowWindow(control, if picture.is_some() { SW_SHOW } else { SW_HIDE });
-            let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(control), None, true);
-        }
+    }
+    if context.embedded {
+        text(
+            hwnd,
+            DETAIL_TYPE,
+            &entry.as_ref().map_or_else(String::new, |e| {
+                format!(
+                    "{}{}",
+                    entry_kind(e),
+                    if e.pinned {
+                        " · Fijado en esta sesión"
+                    } else {
+                        ""
+                    }
+                )
+            }),
+        );
     }
     text(
         hwnd,
@@ -248,7 +304,7 @@ fn selection(hwnd: HWND, context: &Context) {
         if picture.is_some() {
             "Guardar imagen PNG…"
         } else {
-            "Guardar en Bandeja"
+            "Guardar para después"
         },
     );
     let content = entry.as_ref().map_or_else(
@@ -259,11 +315,11 @@ fn selection(hwnd: HWND, context: &Context) {
                     "Selecciona una copia para ver su contenido."
                 } else if h.entries.is_empty() {
                     if context.demo {
-                        "Aquí recuperarás textos, enlaces e imágenes. Esta demostración no captura tu portapapeles."
+                        "Aquí aparecerá lo que copies automáticamente. Para conservar algo al cerrar Nunvi, guárdalo en Guardados. Esta demostración no captura tu portapapeles."
                     } else if h.enabled {
-                        "Esperando tu primera copia. Copia texto, un enlace o una imagen para verla aquí."
+                        "Copia texto, un enlace o una imagen y aparecerá aquí. Guarda lo importante en Guardados para conservarlo al cerrar Nunvi."
                     } else {
-                        "Captura desactivada en Ajustes → Copias y notificaciones."
+                        "La captura está desactivada. Puedes activarla en Ajustes → Uso."
                     }
                 } else {
                     "Sin coincidencias. Cambia la búsqueda o ve a Más y elige Filtrar copias. Esc limpia solo la búsqueda."
@@ -314,16 +370,34 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
         GetClientRect(hwnd, &mut bounds)?;
         let (width, height) = (bounds.right, bounds.bottom);
         let empty = context.ids.is_empty();
-        let left = (width - s(16)) * 42 / 100;
-        let right = left + s(16);
-        for id in [FILTER, PIN, REMOVE, SAVE, UNDO, CLEANUP, 968, IDCANCEL.0] {
+        let entry = selected_entry(hwnd, context);
+        let reading = context.reading && entry.is_some();
+        let picture = entry.as_ref().is_some_and(|e| e.image.is_some());
+        let (full, paused) = HISTORY.with(|h| {
+            let h = h.borrow();
+            (
+                h.entries.len() == dynamicbar_native_preview::clips::LIMIT
+                    && h.entries.iter().all(|e| e.pinned),
+                !h.enabled,
+            )
+        });
+        let status = reading || (!context.demo && !empty && (full || paused));
+        for id in [
+            FILTER, PIN, REMOVE, SAVE, UNDO, CLEANUP, 968, IDCANCEL.0, TOGGLE,
+        ] {
             crate::controls::visibility(GetDlgItem(Some(hwnd), id)?, false);
         }
         for (id, show) in [
             (960, empty),
-            (LIST, !empty),
-            (COPY, !empty),
-            (TOGGLE, false),
+            (SEARCH, !reading),
+            (LIST, !empty && !reading),
+            (CONTENT, empty || (reading && !picture)),
+            (PREVIEW, reading && picture),
+            (DIMENSIONS, reading && picture),
+            (COPY, reading),
+            (BACK, reading),
+            (DETAIL_TYPE, reading && !picture),
+            (STATUS, status),
         ] {
             crate::controls::visibility(GetDlgItem(Some(hwnd), id)?, show);
         }
@@ -331,44 +405,46 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
             hwnd,
             960,
             if HISTORY.with(|h| h.borrow().entries.is_empty()) {
-                "Tu historial empieza aquí"
+                "Lo que copies, a mano"
             } else {
                 "Sin coincidencias"
             },
         );
-        text(hwnd, MORE, "Más ▾");
-        let body = (height - s(92)).max(1);
+        text(hwnd, MORE, if reading { "Acciones ▾" } else { "Más ▾" });
+        let available = (height - s(52) - if status { s(28) } else { 0 }).max(1);
+        let body = if available >= s(64) {
+            available / s(64) * s(64)
+        } else {
+            available
+        };
         for (id, x, y, w, h) in [
-            (SEARCH, 0, s(10), width - s(92), s(30)),
-            (MORE, width - s(84), s(10), s(84), s(30)),
-            (FILTER, width - s(84), s(10), s(84), s(30)),
-            (LIST, 0, s(52), left, body),
+            (SEARCH, 0, s(10), width - s(100), s(30)),
+            (MORE, width - s(92), s(10), s(92), s(30)),
+            (BACK, 0, s(10), s(94), s(30)),
+            (LIST, 0, s(52), width, body),
+            (960, s(8), s(77), width - s(16), s(28)),
+            (DETAIL_TYPE, s(8), s(54), width - s(16), s(26)),
             (
                 CONTENT,
-                if empty { s(8) } else { right },
-                if empty { s(110) } else { s(52) },
-                if empty { width - s(16) } else { width - right },
-                if empty { s(94) } else { body },
+                s(8),
+                if empty { s(112) } else { s(88) },
+                width - s(16),
+                if empty {
+                    s(96)
+                } else {
+                    (height - s(130)).max(1)
+                },
             ),
-            (960, s(8), s(74), width - s(16), s(28)),
-            (PREVIEW, right, s(52), width - right, (body - s(22)).max(1)),
-            (
-                DIMENSIONS,
-                right,
-                s(52) + body - s(20),
-                width - right,
-                s(20),
-            ),
+            (PREVIEW, 0, s(52), width, (height - s(106)).max(1)),
+            (DIMENSIONS, s(8), height - s(50), width - s(128), s(20)),
             (COPY, width - s(100), height - s(30), s(100), s(30)),
-            (TOGGLE, s(8), height - s(38), s(152), s(32)),
             (
                 STATUS,
                 0,
-                height - s(28),
-                if empty { width } else { width - s(112) },
+                height - s(24),
+                if reading { width - s(110) } else { width },
                 s(24),
             ),
-            (CLEANUP, width - s(84), s(10), s(84), s(30)),
         ] {
             SetWindowPos(
                 GetDlgItem(Some(hwnd), id)?,
@@ -380,15 +456,15 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
                 SWP_NOZORDER | SWP_NOACTIVATE,
             )?;
         }
-        crate::controls::visibility(
-            GetDlgItem(Some(hwnd), STATUS)?,
-            !empty || capture_enabled() || context.demo,
-        );
         let content = GetDlgItem(Some(hwnd), CONTENT)?;
         let style = GetWindowLongPtrW(content, GWL_STYLE) as u32;
         SetWindowLongPtrW(content, GWL_STYLE, (style & !WS_BORDER.0) as isize);
         let lines = SendMessageW(content, EM_GETLINECOUNT, None, None).0;
-        let visible_lines = if empty { 5 } else { (body / s(18)).max(1) };
+        let visible_lines = if empty {
+            5
+        } else {
+            ((height - s(130)) / s(18)).max(1)
+        };
         let _ = ShowScrollBar(content, SB_VERT, lines > visible_lines as isize);
     }
     Ok(())
@@ -475,19 +551,13 @@ fn refresh(hwnd: HWND, context: &mut Context) {
             hwnd,
             STATUS,
             &if context.demo {
-                "Demostración · captura desactivada".to_owned()
+                String::new()
             } else if total == dynamicbar_native_preview::clips::LIMIT && pinned == total {
                 "Historial lleno · desfija una copia".to_owned()
+            } else if enabled {
+                String::new()
             } else {
-                format!(
-                    "{} copias · {}",
-                    context.ids.len(),
-                    if enabled {
-                        "esta sesión"
-                    } else {
-                        "captura pausada"
-                    }
-                )
+                "Captura pausada".to_owned()
             },
         );
     } else {
@@ -521,11 +591,16 @@ fn refresh(hwnd: HWND, context: &mut Context) {
             }
         }
     }
+    context.reading &= previous.is_some() && previous == selected(hwnd, context);
     selection(hwnd, context);
 }
 
 fn choose_more(hwnd: HWND, context: &Context) -> Option<i32> {
-    let entry = selected_entry(hwnd, context);
+    let entry = if !context.embedded || context.reading {
+        selected_entry(hwnd, context)
+    } else {
+        None
+    };
     let (_enabled, undo, any) = HISTORY.with(|h| {
         let h = h.borrow();
         (h.enabled, h.can_undo_remove(), !h.entries.is_empty())
@@ -540,7 +615,7 @@ fn choose_more(hwnd: HWND, context: &Context) -> Option<i32> {
                 if entry.as_ref().is_some_and(|e| e.image.is_some()) {
                     "Guardar imagen PNG…"
                 } else {
-                    "Conservar en Bandeja"
+                    "Guardar para después"
                 },
                 entry.is_some(),
             ),
@@ -847,6 +922,127 @@ unsafe fn clipboard_bytes(format: u32) -> Option<Vec<u8>> {
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> isize {
     if message == WM_DRAWITEM && l.0 != 0 {
         let item = unsafe { &*(l.0 as *const DRAWITEMSTRUCT) };
+        let ptr = unsafe { GetWindowLongPtrW(hwnd, USER) as *const Context };
+        if let Some(context) = unsafe { ptr.as_ref() } {
+            if item.CtlID == DETAIL_TYPE as u32 || (item.CtlID == 960 && context.embedded) {
+                crate::controls::paint_backdrop(item.hwndItem, item.hDC, &item.rcItem);
+                let value = read(hwnd, item.CtlID as i32);
+                crate::draw::paint_active_lyric_text(
+                    item.hDC,
+                    item.rcItem,
+                    &value,
+                    crate::controls::scale(17, context.dpi),
+                    crate::draw::INK,
+                );
+                return 1;
+            }
+            if item.CtlID == LIST as u32 && context.embedded {
+                crate::controls::paint_backdrop(item.hwndItem, item.hDC, &item.rcItem);
+                let entry = context.ids.get(item.itemID as usize).and_then(|id| {
+                    HISTORY.with(|h| h.borrow().entries.iter().find(|e| e.id == *id).cloned())
+                });
+                if let Some(entry) = entry {
+                    let s = |v| crate::controls::scale(v, context.dpi.max(96));
+                    let mut area = item.rcItem;
+                    area.top += s(2);
+                    area.bottom -= s(3);
+                    area.right -= s(3);
+                    crate::draw::paint_control_alpha(
+                        item.hDC,
+                        area,
+                        crate::draw::ControlStyle {
+                            kind: crate::draw::ControlKind::NotificationRow,
+                            fill: Some(0xffffff),
+                            ink: crate::draw::INK,
+                            focused: item.itemState.0 & ODS_FOCUS.0 != 0,
+                            playing: false,
+                        },
+                        if item.itemState.0 & ODS_SELECTED.0 != 0 {
+                            24
+                        } else {
+                            7
+                        },
+                    );
+                    let icon = RECT {
+                        left: item.rcItem.left + s(9),
+                        top: item.rcItem.top + s(16),
+                        right: item.rcItem.left + s(41),
+                        bottom: item.rcItem.top + s(48),
+                    };
+                    crate::draw::paint_control(
+                        item.hDC,
+                        icon,
+                        crate::draw::ControlStyle {
+                            kind: if entry.image.is_some() {
+                                crate::draw::ControlKind::File
+                            } else if dynamicbar_native_preview::shelf::is_web_link(&entry.text) {
+                                crate::draw::ControlKind::Link
+                            } else {
+                                crate::draw::ControlKind::Text
+                            },
+                            fill: None,
+                            ink: crate::draw::INK,
+                            focused: false,
+                            playing: false,
+                        },
+                    );
+                    let rect = |top, bottom| RECT {
+                        left: item.rcItem.left + s(56),
+                        top: item.rcItem.top + s(top),
+                        right: item.rcItem.right - s(10),
+                        bottom: item.rcItem.top + s(bottom),
+                    };
+                    let mut label = rect(6, 22);
+                    if entry.pinned {
+                        label.right -= s(58);
+                    }
+                    crate::draw::paint_text(
+                        item.hDC,
+                        label,
+                        entry_kind(&entry),
+                        s(11),
+                        crate::draw::MUTED,
+                        false,
+                    );
+                    let first = if let Some(image) = &entry.image {
+                        format!("{} × {} px", image.width, image.height)
+                    } else {
+                        entry.text.lines().next().unwrap_or("").to_owned()
+                    };
+                    crate::draw::paint_text(
+                        item.hDC,
+                        rect(23, 43),
+                        &first,
+                        s(14),
+                        crate::draw::INK,
+                        false,
+                    );
+                    if entry.image.is_none() {
+                        crate::draw::paint_text(
+                            item.hDC,
+                            rect(43, 60),
+                            entry.text.lines().nth(1).unwrap_or(""),
+                            s(12),
+                            crate::draw::MUTED,
+                            false,
+                        );
+                    }
+                    if entry.pinned {
+                        let mut mark = rect(6, 22);
+                        mark.left = mark.right - s(58);
+                        crate::draw::paint_text(
+                            item.hDC,
+                            mark,
+                            "Fijado",
+                            s(11),
+                            crate::draw::MUTED,
+                            true,
+                        );
+                    }
+                }
+                return 1;
+            }
+        }
         if item.CtlID == PREVIEW as u32 {
             let ptr = unsafe { GetWindowLongPtrW(hwnd, USER) as *const Context };
             let entry = if ptr.is_null() {
@@ -875,8 +1071,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                         let y = rect.top + (rect.bottom - rect.top - height) / 2;
                         ExcludeClipRect(dc, x, y, x + width, y + height);
                     }
-                    SetDCBrushColor(dc, crate::controls::rgb(crate::draw::BACK));
-                    FillRect(dc, &rect, HBRUSH(GetStockObject(DC_BRUSH).0));
+                    crate::controls::paint_backdrop(item.hwndItem, dc, &rect);
                     let _ = RestoreDC(dc, saved);
                 }
             }
@@ -901,6 +1096,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                     )
                     .0;
                 }
+                if message == WM_CTLCOLORLISTBOX {
+                    return GetStockObject(HOLLOW_BRUSH).0 as isize;
+                }
                 if message == WM_CTLCOLORDLG {
                     SetDCBrushColor(HDC(w.0 as *mut _), crate::controls::rgb(crate::draw::BACK));
                 }
@@ -919,7 +1117,29 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             );
             let _ = crate::dialog_theme::search_shortcuts(hwnd, SEARCH);
             SetWindowLongPtrW(hwnd, USER, l.0);
-            if !(*(l.0 as *const Context)).embedded {
+            let embedded = (*(l.0 as *const Context)).embedded;
+            for id in [BACK, DETAIL_TYPE] {
+                let _ = ShowWindow(GetDlgItem(Some(hwnd), id).unwrap_or_default(), SW_HIDE);
+            }
+            if embedded && let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
+                let style = GetWindowLongPtrW(list, GWL_STYLE) as u32;
+                SetWindowLongPtrW(list, GWL_STYLE, (style & !WS_BORDER.0) as isize);
+                let _ = windows::Win32::UI::Shell::SetWindowSubclass(
+                    list,
+                    Some(crate::controls::reader_list_input),
+                    0xdb97,
+                    OPEN_DETAIL as usize,
+                );
+                SendMessageW(
+                    list,
+                    LB_SETITEMHEIGHT,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(
+                        crate::controls::scale(64, (*(l.0 as *const Context)).dpi) as isize,
+                    )),
+                );
+            }
+            if !embedded {
                 VIEW.set(Some(hwnd));
             }
             if let Ok(search) = GetDlgItem(Some(hwnd), SEARCH) {
@@ -951,6 +1171,35 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             clear_view(hwnd);
             SetWindowLongPtrW(hwnd, USER, 0);
             return 0;
+        }
+        if context.embedded
+            && context.reading
+            && message == WM_COMMAND
+            && [BACK as usize, IDCANCEL.0 as usize].contains(&(w.0 & 0xffff))
+        {
+            context.reading = false;
+            selection(hwnd, context);
+            if let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(list));
+            }
+            return 1;
+        }
+        if context.embedded && message == WM_COMMAND && w.0 & 0xffff == OPEN_DETAIL as usize {
+            context.reading = selected(hwnd, context).is_some();
+            selection(hwnd, context);
+            if context.reading
+                && let Ok(control) = GetDlgItem(
+                    Some(hwnd),
+                    if selected_entry(hwnd, context).is_some_and(|e| e.image.is_some()) {
+                        COPY
+                    } else {
+                        CONTENT
+                    },
+                )
+            {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(control));
+            }
+            return 1;
         }
         if message == WM_CLOSE || message == WM_COMMAND && w.0 & 0xffff == IDCANCEL.0 as usize {
             clear_view(hwnd);
@@ -984,6 +1233,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         let id = (w.0 & 0xffff) as i32;
         let notification = (w.0 >> 16) & 0xffff;
         if id == SEARCH && notification == EN_CHANGE as usize {
+            context.reading = false;
             refresh(hwnd, context);
             return 1;
         }
@@ -1166,7 +1416,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 if MessageBoxW(
                     Some(hwnd),
                     w!(
-                        "¿Borrar todas las copias, incluidos los fijados y la retirada recuperable? No se puede deshacer. No cambia el portapapeles de Windows ni la Bandeja."
+                        "¿Borrar todas las copias, incluidos los fijados y la retirada recuperable? No se puede deshacer. No cambia el portapapeles de Windows ni la Guardados."
                     ),
                     w!("Vaciar Copias"),
                     MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
@@ -1189,10 +1439,18 @@ fn template() -> Vec<u32> {
         out.extend(v.encode_utf16().chain(Some(0)));
     }
     let items = [
+        (BACK, "BUTTON", WS_TABSTOP.0, [12, 10, 90, 20], "Volver"),
+        (
+            DETAIL_TYPE,
+            "STATIC",
+            windows::Win32::System::SystemServices::SS_OWNERDRAW.0,
+            [12, 40, 350, 24],
+            "",
+        ),
         (
             960,
             "STATIC",
-            0,
+            windows::Win32::System::SystemServices::SS_OWNERDRAW.0,
             [12, 10, 360, 22],
             "Copias de esta sesión · texto, enlaces e imágenes",
         ),
@@ -1258,7 +1516,7 @@ fn template() -> Vec<u32> {
             "BUTTON",
             WS_TABSTOP.0,
             [194, 184, 174, 20],
-            "Guardar en Bandeja",
+            "Guardar para después",
         ),
         (
             UNDO,
@@ -1333,6 +1591,7 @@ pub fn check() -> Result<()> {
         ids: vec![],
         saved: None,
         filter: Filter::All,
+        reading: false,
     };
     unsafe {
         let hwnd = CreateDialogIndirectParamW(
@@ -1353,10 +1612,16 @@ pub fn check() -> Result<()> {
         assert!(!read(hwnd, CONTENT).contains("Activa la captura"));
         context.demo = false;
         refresh(hwnd, &mut context);
-        assert!(read(hwnd, CONTENT).contains("Captura desactivada en Ajustes"));
+        assert!(
+            read(hwnd, CONTENT).contains("desactivada")
+                && read(hwnd, CONTENT).contains("Ajustes → Uso")
+        );
         HISTORY.with(|h| h.borrow_mut().enabled = true);
         refresh(hwnd, &mut context);
-        assert!(read(hwnd, CONTENT).contains("Esperando tu primera copia"));
+        assert!(
+            read(hwnd, CONTENT).contains("Copia texto")
+                && read(hwnd, CONTENT).contains("Guardados")
+        );
         HISTORY.with(|h| h.borrow_mut().enabled = false);
         context.demo = true;
         assert_ne!(
@@ -1661,6 +1926,46 @@ fn check_embedded() -> Result<()> {
                     "Secondary clipboard actions belong in More"
                 );
             }
+            let visible = |id| {
+                GetWindowLongPtrW(GetDlgItem(Some(hwnd), id).unwrap(), GWL_STYLE) as u32
+                    & WS_VISIBLE.0
+                    != 0
+            };
+            let list = GetDlgItem(Some(hwnd), LIST)?;
+            assert!(
+                !visible(CONTENT) && !visible(COPY),
+                "The clipboard inbox must not show a side reader"
+            );
+            SendMessageW(list, WM_KEYDOWN, Some(WPARAM(0x0d)), None);
+            assert!(
+                view.context.reading
+                    && visible(CONTENT)
+                    && visible(BACK)
+                    && visible(COPY)
+                    && visible(STATUS)
+            );
+            let key = selected(hwnd, &view.context);
+            HISTORY.with(|h| {
+                let mut h = h.borrow_mut();
+                h.enabled = true;
+                h.capture("Una copia nueva durante la lectura");
+                h.enabled = false;
+            });
+            refresh(hwnd, &mut view.context);
+            assert!(view.context.reading);
+            assert_eq!(selected(hwnd, &view.context), key);
+            let newcomer = HISTORY.with(|h| h.borrow().entries[0].id);
+            HISTORY.with(|h| h.borrow_mut().remove(newcomer));
+            refresh(hwnd, &mut view.context);
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(BACK as usize)), None);
+            assert!(!view.context.reading && visible(LIST));
+            SendMessageW(list, WM_LBUTTONUP, None, Some(LPARAM(20 | (20 << 16))));
+            assert!(view.context.reading);
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);
+            assert!(
+                !view.context.reading && visible(LIST),
+                "Escape must return to the list"
+            );
             assert_eq!(GetParent(hwnd)?, owner);
             assert!(VIEW.with(|v| v.borrow().is_none()));
             for dpi in [96, 144, 192] {
@@ -1675,20 +1980,26 @@ fn check_embedded() -> Result<()> {
                 assert_eq!(bounds.bottom, crate::controls::scale(268, dpi));
                 let mut outer = RECT::default();
                 GetWindowRect(hwnd, &mut outer)?;
-                let mut child = GetWindow(hwnd, GW_CHILD).ok();
-                while let Some(control) = child {
-                    if GetWindowLongPtrW(control, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
-                        let mut rect = RECT::default();
-                        GetWindowRect(control, &mut rect)?;
-                        assert!(
-                            rect.left >= outer.left
-                                && rect.top >= outer.top
-                                && rect.right <= outer.right
-                                && rect.bottom <= outer.bottom
-                        );
+                for reading in [false, true] {
+                    view.context.reading = reading;
+                    arrange(hwnd, &view.context)?;
+                    let mut child = GetWindow(hwnd, GW_CHILD).ok();
+                    while let Some(control) = child {
+                        if GetWindowLongPtrW(control, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
+                            let mut rect = RECT::default();
+                            GetWindowRect(control, &mut rect)?;
+                            assert!(
+                                rect.left >= outer.left
+                                    && rect.top >= outer.top
+                                    && rect.right <= outer.right
+                                    && rect.bottom <= outer.bottom
+                            );
+                        }
+                        child = GetWindow(control, GW_HWNDNEXT).ok();
                     }
-                    child = GetWindow(control, GW_HWNDNEXT).ok();
                 }
+                view.context.reading = false;
+                arrange(hwnd, &view.context)?;
             }
             crate::dialog_theme::check_accessible_name(hwnd, LIST, "Copias de esta sesión")?;
             view.show(true);
@@ -1762,7 +2073,7 @@ pub(crate) fn preview_history(mode: usize) {
         let mut h = h.borrow_mut();
         h.enabled = true;
         h.capture("https://example.test/referencia");
-        h.capture("Revisar el diseño mañana\nUna idea que puedes conservar en Bandeja.");
+        h.capture("Revisar el diseño mañana\nUna idea que puedes conservar en Guardados.");
         if mode == 2 {
             h.capture_image(synthetic_image());
         }
@@ -1813,6 +2124,7 @@ pub fn render(path: &std::path::Path, count: usize, undo: bool) -> Result<()> {
         ids: vec![],
         saved: None,
         filter: Filter::All,
+        reading: false,
     };
     let template = template();
     let result = (|| {

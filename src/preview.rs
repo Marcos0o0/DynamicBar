@@ -162,6 +162,7 @@ pub fn render(folder: &Path) -> Result<()> {
                     "time-pomodoro",
                     "copies-embedded",
                     "copies-filled",
+                    "copies-reading",
                     "copies-image",
                     "notices-embedded",
                     "notices-filled",
@@ -212,6 +213,7 @@ pub fn render(folder: &Path) -> Result<()> {
                     "shelf-pending",
                     "shelf-scheduled",
                     "shelf-empty",
+                    "shelf-intro",
                     "shelf-unavailable",
                     "compact",
                     "compact-metadata",
@@ -453,6 +455,10 @@ pub fn render(folder: &Path) -> Result<()> {
                         shelf.error =
                             Some("No se pudo abrir · Más: reintentar sin borrar datos".into());
                         shelf.store.take()
+                    } else if scene == "shelf-intro" {
+                        shelf
+                            .store
+                            .replace(Shelf::open(&fixture.join("empty-shelf"))?)
                     } else {
                         None
                     };
@@ -542,7 +548,7 @@ pub fn render(folder: &Path) -> Result<()> {
                     crate::clipboard_ui::preview_history(if scene == "copies-image" {
                         2
                     } else {
-                        usize::from(scene == "copies-filled")
+                        usize::from(matches!(scene, "copies-filled" | "copies-reading"))
                     });
                     crate::notification_ui::preview_history(matches!(
                         scene,
@@ -559,6 +565,9 @@ pub fn render(folder: &Path) -> Result<()> {
                             Some(WPARAM((LBN_SELCHANGE as usize) << 16 | 951)),
                             Some(LPARAM(list.0 as isize)),
                         );
+                    }
+                    if matches!(scene, "copies-reading" | "copies-image") {
+                        SendMessageW(copies.hwnd(), WM_COMMAND, Some(WPARAM(971)), None);
                     }
                     notices.set_privacy(false);
                     notices.layout(width, height, 96)?;

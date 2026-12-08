@@ -323,7 +323,7 @@ fn choose_more(hwnd: HWND, c: &Context) -> Option<i32> {
         for (id, label, enabled) in [
             (
                 SAVE,
-                w!("Conservar en Bandeja"),
+                w!("Guardar para después"),
                 selected && (!private || c.reveal) && !c.demo,
             ),
             (REMOVE, w!("Descartar notificación"), selected),
@@ -685,51 +685,6 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
     Ok(())
 }
 
-unsafe extern "system" fn inbox_input(
-    hwnd: HWND,
-    msg: u32,
-    w: WPARAM,
-    l: LPARAM,
-    _id: usize,
-    _data: usize,
-) -> LRESULT {
-    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
-    unsafe {
-        if msg == WM_ERASEBKGND {
-            let mut area = RECT::default();
-            let _ = GetClientRect(hwnd, &mut area);
-            crate::controls::paint_backdrop(
-                hwnd,
-                windows::Win32::Graphics::Gdi::HDC(w.0 as *mut _),
-                &area,
-            );
-            return LRESULT(1);
-        }
-        if msg == WM_NCDESTROY {
-            let _ = RemoveWindowSubclass(hwnd, Some(inbox_input), 0xdb97);
-        }
-        if msg == WM_GETDLGCODE && w.0 == 0x0d {
-            return LRESULT(4);
-        }
-        if msg == WM_KEYDOWN && w.0 == 0x0d {
-            if let Ok(parent) = GetParent(hwnd) {
-                SendMessageW(parent, WM_COMMAND, Some(WPARAM(OPEN_DETAIL as usize)), None);
-            }
-            return LRESULT(0);
-        }
-        let result = DefSubclassProc(hwnd, msg, w, l);
-        if msg == WM_LBUTTONUP {
-            let hit = SendMessageW(hwnd, LB_ITEMFROMPOINT, None, Some(l)).0 as u32;
-            if hit >> 16 == 0
-                && SendMessageW(hwnd, LB_GETCURSEL, None, None).0 >= 0
-                && let Ok(parent) = GetParent(hwnd)
-            {
-                SendMessageW(parent, WM_COMMAND, Some(WPARAM(OPEN_DETAIL as usize)), None);
-            }
-        }
-        result
-    }
-}
 fn refresh(hwnd: HWND, c: &mut Context) {
     refresh_content(hwnd, c, false);
 }
@@ -1228,9 +1183,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 SetWindowLongPtrW(list, GWL_STYLE, (style & !WS_BORDER.0) as isize);
                 let _ = windows::Win32::UI::Shell::SetWindowSubclass(
                     list,
-                    Some(inbox_input),
+                    Some(crate::controls::reader_list_input),
                     0xdb97,
-                    0,
+                    OPEN_DETAIL as usize,
                 );
             }
             for id in [BACK, DETAIL_APP, DETAIL_TITLE, DETAIL_LOGO] {
@@ -1602,7 +1557,7 @@ fn template() -> Vec<u32> {
             "BUTTON",
             WS_TABSTOP.0,
             [114, 324, 110, 20],
-            "Guardar en Bandeja",
+            "Guardar para después",
         ),
         (
             IDCANCEL.0,

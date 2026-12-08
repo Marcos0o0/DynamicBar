@@ -13,12 +13,12 @@ impl View {
     /// Header bounds in DIPs, shared by the controls owned by both panels.
     pub fn navigation_bounds(self) -> (i32, i32, i32, i32) {
         let (left, width) = match self {
-            Self::Music => (32, 58),
-            Self::Time => (92, 62),
-            Self::Copies => (156, 54),
-            Self::Shelf => (212, 66),
-            Self::Notices => (280, 100),
-            Self::System => (382, 50),
+            Self::Music => (32, 54),
+            Self::Time => (88, 54),
+            Self::Copies => (144, 52),
+            Self::Shelf => (198, 82),
+            Self::Notices => (282, 100),
+            Self::System => (384, 48),
         };
         (left, 14, width, 28)
     }

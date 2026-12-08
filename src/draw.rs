@@ -1878,7 +1878,7 @@ impl Renderer {
         if frame.shelf {
             if frame.shelf_composing {
                 self.text(
-                    "Guardar en Bandeja",
+                    "Guardar para después",
                     rect(40.0, 76.0, width - 176.0, 106.0),
                     &self.heading,
                     INK,
@@ -1900,7 +1900,7 @@ impl Renderer {
                 let title = match frame.shelf_view {
                     dynamicbar_native_preview::shelf::View::Pending => "Pendientes",
                     dynamicbar_native_preview::shelf::View::Scheduled => "Próximos",
-                    _ => "Bandeja",
+                    _ => "Guardados",
                 };
                 self.text(
                     title,
@@ -1912,26 +1912,49 @@ impl Renderer {
             if frame.shelf_count == 0 {
                 self.text(
                     if frame.shelf_unavailable {
-                        "No se pudo abrir Bandeja"
+                        "No se pudo abrir Guardados"
                     } else if frame.shelf_has_query {
                         "Sin coincidencias"
                     } else {
-                        "Todavía no hay elementos"
+                        match frame.shelf_view {
+                            dynamicbar_native_preview::shelf::View::Pending => {
+                                "No hay recordatorios pendientes"
+                            }
+                            dynamicbar_native_preview::shelf::View::Scheduled => {
+                                "No hay recordatorios próximos"
+                            }
+                            _ => "Guarda lo que quieras retomar",
+                        }
                     },
                     rect(44.0, 152.0, width - 44.0, 180.0),
                     &self.label,
                     INK,
                 );
                 self.text(
-                    if frame.shelf_has_query {
+                    if frame.shelf_unavailable {
+                        "Reintenta desde Más. Tus datos se conservan."
+                    } else if frame.shelf_has_query {
                         "Prueba otra búsqueda o pulsa Esc para ver todo"
+                    } else if frame.shelf_view != dynamicbar_native_preview::shelf::View::All {
+                        "Tu contenido sigue disponible en Guardados."
                     } else {
-                        "Arrastra un archivo o elige Añadir para conservar algo"
+                        "Textos, enlaces y accesos a archivos, hasta que los retires."
                     },
                     rect(44.0, 187.0, width - 44.0, 213.0),
                     &self.small,
                     MUTED,
                 );
+                if !frame.shelf_unavailable
+                    && !frame.shelf_has_query
+                    && frame.shelf_view == dynamicbar_native_preview::shelf::View::All
+                {
+                    self.text(
+                        "Elige Añadir o arrastra algo. Puedes añadir un recordatorio.",
+                        rect(44.0, 218.0, width - 44.0, 244.0),
+                        &self.small,
+                        MUTED,
+                    );
+                }
             }
             return;
         }

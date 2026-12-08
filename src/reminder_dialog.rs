@@ -391,7 +391,7 @@ fn template() -> Vec<u32> {
         STATUS as u16,
         [12, 128, 276, 36],
         "STATIC",
-        "Usa la hora local de Windows. Completar el recordatorio conserva el contenido en Bandeja.",
+        "Usa la hora local de Windows. Completar el recordatorio conserva el contenido en Guardados.",
     );
     item(
         &mut out,

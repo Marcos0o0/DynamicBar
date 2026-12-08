@@ -11,7 +11,7 @@ pub fn pick(owner: HWND, export: bool) -> io::Result<Option<PathBuf>> {
     if export {
         let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
         let name: Vec<_> = format!(
-            "Bandeja-{:04}-{:02}-{:02}-{:02}{:02}{:02}.dynamicbar",
+            "Guardados-{:04}-{:02}-{:02}-{:02}{:02}{:02}.dynamicbar",
             now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
         )
         .encode_utf16()
@@ -21,14 +21,14 @@ pub fn pick(owner: HWND, export: bool) -> io::Result<Option<PathBuf>> {
     let mut dialog = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,
-        lpstrFilter: w!("Copia de Bandeja (*.dynamicbar)\0*.dynamicbar\0\0"),
+        lpstrFilter: w!("Copia de Guardados (*.dynamicbar)\0*.dynamicbar\0\0"),
         nFilterIndex: 1,
         lpstrFile: PWSTR(buffer.as_mut_ptr()),
         nMaxFile: buffer.len() as u32,
         lpstrTitle: if export {
-            w!("Exportar Bandeja · solo referencias, no archivos originales")
+            w!("Exportar Guardados · solo referencias, no archivos originales")
         } else {
-            w!("Importar Bandeja · añadir sin reemplazar lo actual")
+            w!("Importar Guardados · añadir sin reemplazar lo actual")
         },
         lpstrDefExt: w!("dynamicbar"),
         Flags: OFN_PATHMUSTEXIST
