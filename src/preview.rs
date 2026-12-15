@@ -92,6 +92,10 @@ pub fn render_home(folder: &Path) -> Result<()> {
             "compact-small",
             "compact-notice-arrival",
             "compact-notice-rest",
+            "compact-weather-idle",
+            "compact-weather-notice-idle",
+            "compact-weather-small-notice-many-idle",
+            "compact-weather-cold-notice-idle",
         ]),
     )
 }
@@ -252,6 +256,7 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                     "compact-weather-notice-seven-idle",
                     "compact-weather-small-notice-many-idle",
                     "compact-weather-cold-idle",
+                    "compact-weather-cold-notice-idle",
                     "compact-volume",
                     "compact-volume-idle",
                     "compact-volume-alert",
@@ -435,6 +440,15 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                         )
                     } else {
                         (width as i32, height as i32)
+                    };
+                    let width = if compact
+                        && data.track.is_none()
+                        && scene.contains("weather")
+                        && scene.contains("notice")
+                    {
+                        width.max(296)
+                    } else {
+                        width
                     };
                     let _ = SetWindowPos(
                         parent,

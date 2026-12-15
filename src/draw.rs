@@ -1633,13 +1633,7 @@ impl Renderer {
             let clock_width = self.status_width(frame.clock);
             let temperature_width = self.status_width(&temperature);
             let group_width = clock_width + 52.0 + temperature_width;
-            let available = width
-                - if frame.notification_count > 0 {
-                    56.0
-                } else {
-                    0.0
-                };
-            let left = ((available - group_width) / 2.0).round().max(28.0);
+            let left = ((width - group_width) / 2.0).round().max(28.0);
             self.text(
                 frame.clock,
                 rect(left, 2.0, left + clock_width + 2.0, 38.0),

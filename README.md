@@ -2,7 +2,10 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Beta **0.4.23** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Beta **0.4.24** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+
+0.4.24 corrige el centrado de la hora y el clima cuando aparece la campana. En los tamaños pequeños se reserva espacio para el indicador sin cambiar el tamaño de letras ni iconos. Conserva las novedades de 0.4.23.
+
 
 Novedades de la beta 0.4.23: **Inicio** reemplaza a Equipo y reúne reloj, clima y CPU/RAM del sistema. La apertura general elige Música si está reproduciendo e Inicio si está en pausa o no hay sesión; las secciones elegidas manualmente se conservan mientras se usan. El reloj compacto y el pie de Música permiten abrir Inicio sin cerrar el reproductor. La portada abre Música. Los avisos tienen un pulso finito dentro del contorno, respetando Reducir movimiento y concentración; Guardados se conserva.
 

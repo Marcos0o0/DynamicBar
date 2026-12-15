@@ -1062,7 +1062,7 @@ impl App {
         let dock = self.current_dock();
         self.renderer.set_dock(dock);
         self.controls.set_dock(dock);
-        let base = dock.size(
+        let mut base = dock.size(
             self.data.track.is_some()
                 || self.reminder_count > 0
                 || self.countdown.phase != dynamicbar_native_preview::countdown::Phase::Idle
@@ -1073,6 +1073,14 @@ impl App {
             self.preferences.compact_size,
             0.0,
         );
+        if dock == Dock::Top
+            && self.data.track.is_none()
+            && self.weather.displayed().is_some()
+            && notice_count > 0
+        {
+            // Keep clock/weather centered with enough room for the bell on small sizes.
+            base.0 = base.0.max(296.0);
+        }
         self.compact_resize.retarget(
             base,
             !self.reduce_motion
