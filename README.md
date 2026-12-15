@@ -2,7 +2,7 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Código **0.4.21** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Código **0.4.22** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
 
 **Notificaciones de otras apps:** recepción automática con permiso de Windows; al abrir la sección se solicita si falta. Se puede desactivar desde Ajustes → Copias y notificaciones. El EXE permite intentar la recepción sin identidad de paquete, como el puente de Electron; si no hay suscripción a eventos utiliza consulta cada tres segundos, solo mientras está activado. Windows puede denegar el acceso o no admitirlo en ese equipo; la recepción real sigue pendiente de prueba manual. La demo no lee notificaciones reales. El historial anterior se ignora y el contenido se muestra por defecto; puede ocultarse desde Ajustes.
 
@@ -93,3 +93,6 @@ La 0.4.15 recupera el orden de la barra si una ventana de pantalla completa qued
 
 
 0.4.21: Copias comparte la lista a todo el ancho y el lector de Notificaciones, con texto e imágenes, apertura con clic/Enter y regreso con Volver/Esc. Bandeja pasa a llamarse Guardados en la interfaz: conserva textos, enlaces y referencias a archivos hasta retirarlos; los recordatorios son opcionales. Copias sigue siendo un historial automático de sesión. El cambio de nombre conserva archivos de datos, perfiles y contenido guardado.
+
+
+0.4.22: el instalador reconoce y conserva todos los niveles de extensión del color al cambiar la elección de letras. Conserva los demás ajustes de privacidad e interacción. La comprobación de reinstalación y recuperación cubre también los archivos de Guardados, recordatorios, temporizador, posición y clima con perfiles temporales y registro simulado; el inicio de sesión real y los dispositivos físicos siguen requiriendo prueba manual.

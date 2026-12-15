@@ -1,6 +1,6 @@
 # Code signing policy
 
-Estado al 6 de diciembre de 2026: preparación, sin firma de producción ni solicitud aceptada por SignPath Foundation registrada en el proyecto. Las betas 0.4.0 del canal y 0.4.1 del ZIP de prueba no están firmadas. Abrir el código no implica aprobación del servicio.
+Estado al 14 de diciembre de 2026: preparación, sin firma de producción ni solicitud aceptada por SignPath Foundation registrada en el proyecto. Las betas publicadas hasta la 0.4.22 no están firmadas. Abrir el código no implica aprobación del servicio.
 
 La candidata de notificaciones con ubicación externa ya dispone de preparación, comprobación de identidad en actualizaciones y helper de registro. Sigue sin firma ni registro validado. El Publisher debe coincidir exactamente con el Subject del certificado definitivo; la identidad de desarrollo no se publica como editor de producción. [Flujo y límites](packaging/NOTIFICATIONS.md).
 

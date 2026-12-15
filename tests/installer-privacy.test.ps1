@@ -33,6 +33,29 @@ try {
     [IO.File]::WriteAllBytes($initial.Path,([Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]3+[byte]112+[byte]15))
     Set-LyricsPreference $root $false | Out-Null
     Assert ([IO.File]::ReadAllBytes($initial.Path)[10] -eq 14) 'Installer lost notification privacy or capture opt-outs'
+    foreach ($spread in 0..3) {
+        foreach ($otherFlags in 0..15) {
+            foreach ($enabled in @($false,$true)) {
+                $original=[Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]87+[byte]115+[byte](($spread -shl 4) -bor $otherFlags)
+                [IO.File]::WriteAllBytes($initial.Path,$original)
+                $snapshot=Set-LyricsPreference $root $enabled
+                $written=[IO.File]::ReadAllBytes($initial.Path)
+                Assert ($written[8] -eq 87 -and $written[9] -eq 115) 'Installer changed unrelated appearance or interaction options'
+                Assert ($written[10] -eq (($original[10] -band 62) -bor [byte]$enabled)) 'Installer changed tint coverage, capture or notification privacy'
+                Assert ((Get-LyricsPreference $root).Enabled -eq $enabled) 'Installer did not apply the selected lyrics choice'
+                Restore-LyricsPreference $snapshot
+                Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($initial.Path)) -ceq [Convert]::ToBase64String($original)) 'Rollback changed preference bytes with tint coverage'
+            }
+        }
+    }
+    foreach ($reserved in @(64,128,255)) {
+        $original=[Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]3+[byte]0+[byte]$reserved
+        [IO.File]::WriteAllBytes($initial.Path,$original)
+        $failed=$false
+        try {Set-LyricsPreference $root $true | Out-Null} catch {$failed=$true}
+        Assert $failed 'Reserved preference bits were accepted'
+        Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($initial.Path)) -ceq [Convert]::ToBase64String($original)) 'Invalid preference bytes were overwritten'
+    }
     [IO.File]::WriteAllBytes($initial.Path,[byte[]](1,2,3))
     $failed=$false
     try { Set-LyricsPreference $root $false | Out-Null } catch { $failed=$true }
