@@ -15,7 +15,9 @@ pub fn caption(timer: Countdown, pending: usize, now: u64) -> Option<String> {
 
 // The native button keeps the full generated caption for accessibility; paint only its short value.
 pub fn text(caption: &str) -> String {
-    if [
+    if let Some(value) = caption.strip_prefix("Inicio · ") {
+        value.to_owned()
+    } else if [
         "Temporizador terminado",
         "Pomodoro completado",
         "Descanso completado",
@@ -35,4 +37,10 @@ pub fn text(caption: &str) -> String {
     } else {
         format!("{} pend.", caption.split_whitespace().next().unwrap_or("0"))
     }
+}
+
+/// Clock and notification hit regions share these DIPs with the compact painter.
+pub fn clock_bounds(width: i32, unread: bool) -> (i32, i32) {
+    let right = width - if unread { 72 } else { 25 };
+    (right - 48, right)
 }

@@ -6,7 +6,8 @@ use std::{
 };
 const MAGIC: &[u8; 8] = b"DBPREFS1";
 const APPEARANCE_MAGIC: &[u8; 8] = b"DBPREFS2";
-const CURRENT_MAGIC: &[u8; 8] = b"DBPREFS3";
+const CAPTURE_MAGIC: &[u8; 8] = b"DBPREFS3";
+const CURRENT_MAGIC: &[u8; 8] = b"DBPREFS4";
 
 fn backup_legacy(directory: &Path, nonce: u128) -> io::Result<()> {
     let source = match File::open(directory.join("preferences.db")) {
@@ -15,11 +16,13 @@ fn backup_legacy(directory: &Path, nonce: u128) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let mut bytes = Vec::new();
-    source.take(12).read_to_end(&mut bytes)?;
+    source.take(13).read_to_end(&mut bytes)?;
     let version = if bytes.len() == 9 && bytes.get(..8) == Some(MAGIC) {
         1
     } else if bytes.len() == 10 && bytes.get(..8) == Some(APPEARANCE_MAGIC) {
         2
+    } else if bytes.len() == 11 && bytes.get(..8) == Some(CAPTURE_MAGIC) {
+        3
     } else {
         return Ok(());
     };
@@ -70,23 +73,41 @@ impl Accent {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
 pub enum CompactSize {
     #[default]
-    Medium = 0,
-    Small = 1,
-    Large = 2,
+    Medium,
+    Small,
+    Large,
+    Custom(u8),
 }
 impl CompactSize {
-    pub fn width(self, content: bool) -> i32 {
-        match (self, content) {
-            (Self::Small, false) => 156,
-            (Self::Small, true) => 232,
-            (Self::Medium, false) => 176,
-            (Self::Medium, true) => 280,
-            (Self::Large, false) => 196,
-            (Self::Large, true) => 344,
+    pub fn from_step(step: u8) -> Self {
+        match step.min(8) {
+            0 => Self::Small,
+            2 => Self::Medium,
+            4 => Self::Large,
+            value => Self::Custom(value),
         }
+    }
+    pub fn step(self) -> u8 {
+        match self {
+            Self::Small => 0,
+            Self::Medium => 2,
+            Self::Large => 4,
+            Self::Custom(value) => value.min(8),
+        }
+    }
+    pub fn width(self, content: bool) -> i32 {
+        let widths = if content {
+            [232, 256, 280, 312, 344, 388, 432, 476, 520]
+        } else {
+            [156, 166, 176, 186, 196, 220, 244, 268, 292]
+        };
+        widths[self.step() as usize]
+    }
+    pub fn expanded(self) -> (i32, i32) {
+        let extra = i32::from(self.step().saturating_sub(4));
+        (584 + extra * 44, 352)
     }
 }
 
@@ -156,16 +177,18 @@ impl Preferences {
             Err(error) => return Err(error),
         };
         let mut bytes = Vec::new();
-        file.take(12).read_to_end(&mut bytes)?;
+        file.take(13).read_to_end(&mut bytes)?;
         let legacy = bytes.len() == 9 && bytes.get(..8) == Some(MAGIC);
         let appearance = bytes.len() == 10 && bytes.get(..8) == Some(APPEARANCE_MAGIC);
-        let current = bytes.len() == 11 && bytes.get(..8) == Some(CURRENT_MAGIC);
+        let stepped = bytes.len() == 12 && bytes.get(..8) == Some(CURRENT_MAGIC);
+        let current = stepped || bytes.len() == 11 && bytes.get(..8) == Some(CAPTURE_MAGIC);
         if (!legacy && !appearance && !current)
             || bytes[8] & !127 != 0
             || (bytes[8] >> 4) & 3 == 3
             || appearance && bytes[9] & !15 != 0
             || current && bytes[9] & !127 != 0
             || current && bytes[10] > 63
+            || stepped && bytes[11] > 8
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -178,10 +201,14 @@ impl Preferences {
             glow_motion: bytes[8] & 2 != 0,
             hide_fullscreen: bytes[8] & 4 != 0,
             concentration: bytes[8] & 8 != 0,
-            compact_size: match (bytes[8] >> 4) & 3 {
-                1 => CompactSize::Small,
-                2 => CompactSize::Large,
-                _ => CompactSize::Medium,
+            compact_size: if stepped {
+                CompactSize::from_step(bytes[11])
+            } else {
+                match (bytes[8] >> 4) & 3 {
+                    1 => CompactSize::Small,
+                    2 => CompactSize::Large,
+                    _ => CompactSize::Medium,
+                }
             },
             hover_preview: bytes[8] & 64 == 0,
             accent: if legacy {
@@ -222,7 +249,11 @@ impl Preferences {
                 | (u8::from(self.glow_motion) << 1)
                 | (u8::from(self.hide_fullscreen) << 2)
                 | (u8::from(self.concentration) << 3)
-                | ((self.compact_size as u8) << 4)
+                | ((match self.compact_size {
+                    CompactSize::Small => 1,
+                    CompactSize::Large => 2,
+                    _ => 0,
+                }) << 4)
                 | (u8::from(!self.hover_preview) << 6)])?;
             file.write_all(&[(self.accent as u8)
                 | (u8::from(!self.glow_visible) << 2)
@@ -234,6 +265,7 @@ impl Preferences {
                 | (u8::from(!self.notifications_enabled) << 2)
                 | (u8::from(self.notifications_private) << 3)
                 | (self.color_spread.min(3) << 4)])?;
+            file.write_all(&[self.compact_size.step()])?;
             file.sync_all()?;
             drop(file);
             fs::rename(&temporary, directory.join("preferences.db"))

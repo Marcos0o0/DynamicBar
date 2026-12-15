@@ -270,6 +270,8 @@ fn remembered_monitor(key: Option<&str>) -> Option<HMONITOR> {
 
 struct App {
     view: View,
+    automatic_view: bool,
+    notice_animating: bool,
     time_panel: crate::time_panel::TimePanel,
     copies_panel: Option<crate::clipboard_ui::Embedded>,
     notices_panel: Option<crate::notification_ui::Embedded>,
@@ -426,6 +428,8 @@ impl App {
             .unwrap_or_else(|| unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) });
         Ok(Self {
             view,
+            automatic_view: false,
+            notice_animating: false,
             time_panel,
             copies_panel: None,
             notices_panel: None,
@@ -530,6 +534,7 @@ impl App {
     }
 
     fn select_view(&mut self, view: View) {
+        self.automatic_view = false;
         self.mixer_active = false;
         if let Some(panel) = &self.mixer_panel {
             panel.show(false);
@@ -565,6 +570,76 @@ impl App {
         }
         self.layout = None;
         self.repaint();
+    }
+
+    fn prepare_general(&mut self) {
+        if self.target == 0.0 {
+            let view =
+                View::for_playback(self.data.track.as_ref().is_some_and(|track| track.playing));
+            self.select_view(view);
+            self.automatic_view = true;
+        }
+    }
+    fn compact_view_at(&self, point: POINT) -> Option<View> {
+        if self.full
+            || self.target != 0.0
+            || self.current_dock() != Dock::Top
+            || self.data.track.is_none()
+            || self.volume_hud
+            || self.reminder_alert.is_some()
+            || self
+                .countdown_notice
+                .is_some_and(|until| Instant::now() < until)
+            || self.copy_feedback.current(Instant::now()).is_some()
+            || self.update_hint_visible()
+            || crate::notification_ui::summary().1.is_some()
+        {
+            return None;
+        }
+        let (bounds, dpi) = self.layout?;
+        if point.y < scale(4, dpi) || point.y > scale(36, dpi) {
+            return None;
+        }
+        if (scale(24, dpi)..=scale(60, dpi)).contains(&point.x) {
+            return Some(View::Music);
+        }
+        let unread = crate::notification_ui::summary().0 > 0;
+        let width = (i64::from(bounds.width) * 96 / i64::from(dpi.max(96))) as i32;
+        let (left, right) = dynamicbar_native_preview::activity::clock_bounds(width, unread);
+        (point.x >= scale(left, dpi) && point.x <= scale(right, dpi)).then_some(View::System)
+    }
+    fn open_general(&mut self, animate: bool) {
+        self.prepare_general();
+        self.open(animate);
+    }
+    fn activity_caption(&self) -> Option<String> {
+        dynamicbar_native_preview::activity::caption(
+            self.countdown,
+            self.reminder_count,
+            dynamicbar_native_preview::reminders::unix_now(),
+        )
+        .or_else(|| {
+            let weather = self
+                .weather
+                .displayed()
+                .map(|reading| format!(" · {}", reading.label()))
+                .unwrap_or_default();
+            Some(format!("Inicio · {}{weather}", self.clock))
+        })
+    }
+    fn notice_motion(&self) -> Option<f32> {
+        if self.reduce_motion
+            || self.preferences.concentration
+            || self.fullscreen_hidden
+            || self.full
+            || self.target == 1.0
+            || self.position_drag.is_some()
+        {
+            return None;
+        }
+        crate::notification_ui::preview_started().and_then(|started| {
+            dynamicbar_native_preview::feedback::notice_pulse(started.elapsed())
+        })
     }
 
     fn open_mixer(&mut self) -> Result<()> {
@@ -670,7 +745,18 @@ impl App {
         self.repaint();
     }
 
+    fn expanded_size(&self) -> (i32, i32) {
+        let wanted = self.preferences.compact_size.expanded();
+        let available = monitor_position(self.monitor)
+            .map(|(bounds, _)| {
+                ((i64::from(bounds.width.max(1)) * 96 / i64::from(self.dpi.max(96))) as i32).max(1)
+            })
+            .unwrap_or(wanted.0);
+        (wanted.0.min(available), wanted.1)
+    }
+
     fn build_transition_panel(&mut self) -> Result<()> {
+        self.renderer.set_notice_attention(0.0);
         self.renderer.set_accent(self.preferences.accent);
         self.renderer
             .set_color_spread(self.preferences.color_spread);
@@ -693,8 +779,9 @@ impl App {
         self.renderer.set_dock(dock);
         self.controls.set_dock(dock);
         let dpi = self.dpi;
-        let width = scale(584, dpi);
-        let height = scale(352, dpi);
+        let expanded = self.expanded_size();
+        let width = scale(expanded.0, dpi);
+        let height = scale(expanded.1, dpi);
         let lyric = crate::lyric_view::Content::from_snapshot(
             &self.data,
             self.lyrics.as_deref(),
@@ -703,6 +790,7 @@ impl App {
             self.lyric_retry.waiting(),
             self.lyric_status,
         );
+        let activity = self.activity_caption();
         controls::capture_controls(|| {
             self.controls.layout(width, height, dpi);
             self.controls.sync(
@@ -724,11 +812,6 @@ impl App {
                 &self.countdown,
                 dynamicbar_native_preview::reminders::unix_now(),
                 self.countdown_problem,
-            );
-            let activity = dynamicbar_native_preview::activity::caption(
-                self.countdown,
-                self.reminder_count,
-                dynamicbar_native_preview::reminders::unix_now(),
             );
             self.controls.sync_activity(
                 activity.as_deref(),
@@ -928,6 +1011,13 @@ impl App {
                 || self.countdown_notice.is_some(),
         );
         let (notice_count, notice_preview, notice_delay) = crate::notification_ui::summary();
+        let pulse = self.notice_motion();
+        self.renderer.set_notice_attention(pulse.unwrap_or(0.0));
+        if pulse.is_some() && !self.notice_animating {
+            self.notice_animating = self.schedule_frame(true);
+        } else if pulse.is_none() {
+            self.notice_animating = false;
+        }
         let now = Instant::now();
         if !self.allow_copy_feedback() || notice_preview.is_some() {
             self.copy_feedback.dismiss();
@@ -1012,14 +1102,15 @@ impl App {
         let compact = self.compact_resize.current();
         let p = self.motion.progress.clamp(0.0, 1.0);
         let p = p * p * (3.0 - 2.0 * p);
+        let expanded = self.expanded_size();
         let (width, height) = (
-            compact.0 + (584.0 - compact.0) * p,
-            compact.1 + (352.0 - compact.1) * p,
+            compact.0 + (expanded.0 as f32 - compact.0) * p,
+            compact.1 + (expanded.1 as f32 - compact.1) * p,
         );
         let dpi = self.dpi;
         let px = |dip| scale(dip, dpi);
         let work = if dock == Dock::Top {
-            position::inset_work_area(work, px(584), px(32))
+            position::inset_work_area(work, px(expanded.0), px(32))
         } else {
             work
         };
@@ -1033,8 +1124,8 @@ impl App {
         );
         let expanded_bounds = dock.place(
             work,
-            px(584),
-            px(352),
+            px(expanded.0),
+            px(expanded.1),
             self.positions.get(&key),
             self.vertical_positions.get_or(&key, 0),
         );
@@ -1113,7 +1204,8 @@ impl App {
             || self.compact_resize.active()
             || (self.motion.progress > 0.0 && self.motion.progress < 1.0)
         {
-            self.renderer.paint_animation(frame, px(584), px(352))?
+            self.renderer
+                .paint_animation(frame, px(expanded.0), px(expanded.1))?
         } else {
             self.renderer.paint(frame)?
         };
@@ -1238,11 +1330,7 @@ impl App {
             {
                 self.controls.stop_lyrics();
             }
-            let activity = dynamicbar_native_preview::activity::caption(
-                self.countdown,
-                self.reminder_count,
-                dynamicbar_native_preview::reminders::unix_now(),
-            );
+            let activity = self.activity_caption();
             self.controls.sync_activity(
                 activity.as_deref(),
                 self.view == View::Music
@@ -1922,7 +2010,7 @@ impl App {
         self.clock = format!("{:02}:{:02}", now.wHour, now.wMinute);
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CLOCK_TIMER);
-            if self.data.track.is_none() && !self.fullscreen_hidden {
+            if !self.fullscreen_hidden {
                 let milliseconds =
                     (60 - u32::from(now.wSecond)) * 1000 - u32::from(now.wMilliseconds);
                 SetTimer(Some(self.hwnd), CLOCK_TIMER, milliseconds.max(10), None);
@@ -1934,7 +2022,15 @@ impl App {
         let Some(worker) = &self.worker else { return };
         let next = worker.receive();
         let clock_changed = self.data.track.is_some() != next.track.is_some();
+        let playing_changed = self.data.track.as_ref().is_some_and(|t| t.playing)
+            != next.track.as_ref().is_some_and(|t| t.playing);
         self.data = next;
+        if self.automatic_view && playing_changed {
+            self.select_view(View::for_playback(
+                self.data.track.as_ref().is_some_and(|t| t.playing),
+            ));
+            self.automatic_view = true;
+        }
         if self.seek_gesture != self.data.track.as_ref().and_then(|t| t.seek_target()) {
             self.seek_gesture = None;
         }
@@ -2031,6 +2127,7 @@ impl App {
             .or(self.resize_at)
             .map_or(0.0, |last| now.duration_since(last).as_secs_f64() * 1000.0);
         let was_opening = self.frame_at.is_some();
+        let was_notice = self.notice_animating;
         if let Some(last) = self.frame_at {
             self.frame_at = self
                 .motion
@@ -2045,7 +2142,7 @@ impl App {
                 .then_some(now);
         }
         let render_started = Instant::now();
-        if was_opening || was_resizing {
+        if was_opening || was_resizing || was_notice {
             self.repaint();
         }
         if self.trace_motion && self.traced_frames < 96 {
@@ -2058,11 +2155,15 @@ impl App {
             );
         }
         let lyric_active = self.controls.advance_lyrics(now);
-        if (self.frame_at.is_some() || self.compact_resize.active() || lyric_active)
+        if (self.frame_at.is_some()
+            || self.compact_resize.active()
+            || lyric_active
+            || self.notice_animating)
             && !self.schedule_frame(false)
         {
             self.frame_at = None;
             self.controls.stop_lyrics();
+            self.notice_animating = false;
             self.stop_frames();
             self.motion.snap(self.target);
             self.compact_resize
@@ -2070,7 +2171,11 @@ impl App {
             self.resize_at = None;
             self.repaint();
         }
-        if self.frame_at.is_none() && !self.compact_resize.active() && !lyric_active {
+        if self.frame_at.is_none()
+            && !self.compact_resize.active()
+            && !lyric_active
+            && !self.notice_animating
+        {
             self.stop_frames();
         }
     }
@@ -2132,7 +2237,7 @@ impl App {
     }
 
     fn open_from_pointer(&mut self, animate: bool) {
-        self.open(animate);
+        self.open_general(animate);
         self.pinned = !self.preferences.hover_preview || self.preferences.concentration;
         self.interacting();
     }
@@ -2484,7 +2589,11 @@ impl App {
         let detach = scale(side_width.round() as i32 + 32, self.dpi);
         let dock = old_dock.dragged(work, (point.x, point.y), scale(32, self.dpi), detach);
         let work = if dock == Dock::Top {
-            position::inset_work_area(work, scale(584, self.dpi), scale(32, self.dpi))
+            position::inset_work_area(
+                work,
+                scale(self.preferences.compact_size.expanded().0, self.dpi),
+                scale(32, self.dpi),
+            )
         } else {
             work
         };
@@ -5109,7 +5218,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             } else {
                 APP.with(|slot| {
                     if let Some(app) = slot.borrow_mut().as_mut() {
-                        app.show_pending();
+                        if app.reminder_count > 0 {
+                            app.show_pending();
+                        } else {
+                            app.select_view(View::System);
+                        }
                     }
                 });
             }
@@ -5453,6 +5566,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     return true;
                 }
                 let x = (l.0 & 0xffff) as i32;
+                if let Some(view) = app.compact_view_at(POINT { x, y: ((l.0 >> 16) & 0xffff) as i32 }) {
+                    app.select_view(view);
+                    app.open(true);
+                    app.pinned = !app.preferences.hover_preview || app.preferences.concentration;
+                    return true;
+                }
                 let indicator = app
                     .layout
                     .is_some_and(|(b, dpi)| x > b.width - scale(40, dpi));
@@ -5706,14 +5825,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 match crate::hotkeys::command(w.0) {
                     Some(crate::hotkeys::Command::Toggle) => {
                         if app.pinned && unsafe { GetForegroundWindow() } == hwnd { app.collapse(true); }
-                        else { app.open(true); }
+                        else { app.open_general(true); }
                     }
                     Some(crate::hotkeys::Command::Capture) => app.capture(),
                     None => {}
                 }
             }
             TRAY_MESSAGE => match tray_action {
-                TRAY_OPEN if unsafe { IsWindowEnabled(hwnd) }.as_bool() => app.open(true),
+                TRAY_OPEN if unsafe { IsWindowEnabled(hwnd) }.as_bool() => app.open_general(true),
                 TRAY_CAPTURE if unsafe { IsWindowEnabled(hwnd) }.as_bool() => app.capture(),
                 TRAY_HOTKEYS if unsafe { IsWindowEnabled(hwnd) }.as_bool() => {
                     if app.hotkeys.take().is_none() {
@@ -5777,6 +5896,12 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 HOVER_TIMER => {
                     let _ = unsafe { KillTimer(Some(hwnd), HOVER_TIMER) };
                     if app.pointer_inside && app.preferences.allow_preview(app.pinned, app.volume_hud) {
+                        let mut cursor = POINT::default();
+                        let view = if unsafe { GetCursorPos(&mut cursor) }.is_ok() {
+                            let _ = unsafe { ScreenToClient(hwnd, &mut cursor) };
+                            app.compact_view_at(cursor)
+                        } else { None };
+                        if let Some(view) = view { app.select_view(view); } else { app.prepare_general(); }
                         app.set_target(1.0, true);
                         unsafe { SetTimer(Some(hwnd), POINTER_TIMER, 80, None); }
                     }
@@ -5842,7 +5967,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 app.refresh_countdown();
                 app.repaint();
             }
-            _ if message !=0 && message==app.open_message => app.open(true),
+            _ if message !=0 && message==app.open_message => app.open_general(true),
             _ if message != 0
                 && message == crate::updates::exit_message()
                 && !app.demo => {
@@ -6828,6 +6953,81 @@ fn check_ui_refinement(app: &mut App, folder: Option<&std::path::Path>) -> Resul
         }
     }
     app.preferences.corner_rounding = rounding;
+    for dpi in [96, 144, 192] {
+        app.dpi = dpi;
+        for step in [0, 2, 4, 6, 8] {
+            app.preferences.compact_size = CompactSize::from_step(step);
+            app.layout = None;
+            app.transition_panel = None;
+            app.render()?;
+            let bounds = app.layout.unwrap().0;
+            app.build_transition_panel()?;
+            let snapshot = app.transition_panel.as_ref().unwrap();
+            assert_eq!(
+                (snapshot.width, snapshot.height),
+                (bounds.width, bounds.height)
+            );
+            if let Some(folder) = folder
+                && dpi == 96
+                && step == 8
+            {
+                snapshot.save_bmp(&folder.join("size-maximum.bmp"))?;
+            }
+            assert!(!unsafe { IsWindowVisible(app.hwnd) }.as_bool());
+        }
+    }
+    app.preferences.compact_size = CompactSize::Medium;
+    app.dpi = 96;
+    app.motion.snap(0.0);
+    app.target = 0.0;
+    app.data.track.as_mut().unwrap().playing = false;
+    app.prepare_general();
+    assert_eq!(
+        app.view,
+        View::System,
+        "A paused media session must not hide Home"
+    );
+    assert!(app.automatic_view);
+    app.data.track.as_mut().unwrap().playing = true;
+    app.prepare_general();
+    assert_eq!(app.view, View::Music);
+    app.render()?;
+    app.clock();
+    let (bounds, dpi) = app.layout.unwrap();
+    let (_, clock_right) = dynamicbar_native_preview::activity::clock_bounds(
+        bounds.width,
+        crate::notification_ui::summary().0 > 0,
+    );
+    assert_eq!(
+        app.compact_view_at(POINT {
+            x: scale(clock_right - 5, dpi),
+            y: scale(20, dpi)
+        }),
+        Some(View::System)
+    );
+    assert_eq!(
+        app.compact_view_at(POINT {
+            x: scale(40, dpi),
+            y: scale(20, dpi)
+        }),
+        Some(View::Music)
+    );
+    app.select_view(View::Copies);
+    assert!(
+        !app.automatic_view,
+        "Explicit navigation must not be replaced by media changes"
+    );
+    app.target = 1.0;
+    app.prepare_general();
+    assert_eq!(app.view, View::Copies);
+    app.clock();
+    assert!(!app.clock.is_empty());
+    assert!(app.activity_caption().unwrap().starts_with("Inicio · "));
+    app.select_view(View::Music);
+    app.motion.snap(0.0);
+    app.target = 0.0;
+    app.preferences.compact_size = CompactSize::Medium;
+    app.dpi = 96;
     check_no_test_focus(app.hwnd);
     Ok(())
 }

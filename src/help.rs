@@ -1,14 +1,17 @@
 use windows::{Win32::Foundation::HWND, core::Result};
 pub const TEXT: &str = concat!(
     "ABRIR Y APARTAR\n",
+    "La apertura general muestra Música al reproducir e Inicio cuando no hay reproducción. Una sección elegida a mano se conserva mientras la usas.\n",
+    "Inicio reúne hora, clima y CPU/RAM del equipo. El reloj compacto y el pie de Música permiten consultarlo sin cerrar el reproductor; la portada lleva a Música.\n",
     "Pasar el puntero abre; al retirarlo se repliega, también después de usar pestañas o botones. Los atajos mantienen la apertura para escribir.\n",
     "Clic en la barra: abrir. Esc: replegar; en Guardados cancela primero la edición o búsqueda.\n",
     "Botón derecho y arrastre sobre el fondo de la barra: mover en ambos ejes. Esc cancela.\n",
     "Arrastrar junto a un borde lateral adapta la barra y abre hacia el interior. Retirarla del borde recupera el modo libre. Ajustes → Posición permite elegir arriba, borde izquierdo o derecho; se recuerda por monitor.\n",
-    "Ajustes: tamaños S/M/L y vista previa al pasar el cursor.\n",
+    "Ajustes: nueve tamaños por pasos, vista previa y botón Tamaño normal.\n",
     "Ajustes: acento de carátula o fijo, mostrar/animar glow y reducir movimiento solo en Nunvi. Guardar aplica; Cancelar conserva.\n",
     "Controles o icono: Ocultar un rato. Abrir desde el icono o atajo la restaura antes.\n",
     "Tiempo y Copias están accesibles directamente en la cabecera. Clic fuera: replegar.\n\n",
+    "Los avisos entran con un pulso breve y mantienen su indicador pendiente. Reducir movimiento y Modo concentración se respetan.\n\n",
     "MÚSICA\n",
     "Ctrl+Izquierda / Derecha: retroceder o avanzar 10 s, fuera del texto.\n",
     "Rueda sobre la barra cerrada: volumen, si está activada en Ajustes.\n",

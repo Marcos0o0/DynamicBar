@@ -318,3 +318,24 @@ fn hidden_hint_is_small_centered_and_inside_its_activation_edge() {
         }
     }
 }
+
+#[test]
+fn larger_sizes_give_panels_more_room_without_scaling_content() {
+    let mut previous = (0.0, 0.0);
+    for step in 0..=8 {
+        let size = CompactSize::from_step(step);
+        let closed = Dock::Top.size(true, size, 0.0);
+        let open = Dock::Top.size(true, size, 1.0);
+        assert_eq!(closed.1, 40.0);
+        assert!(closed.0 > previous.0);
+        assert!(open.0 >= 584.0 && open.1 >= 352.0);
+        assert!(open.0 >= previous.1);
+        assert_eq!(Dock::Left.size(true, size, 1.0), open);
+        previous = (closed.0, open.0);
+    }
+    assert_eq!(
+        Dock::Top.size(true, CompactSize::from_step(8), 1.0),
+        (760.0, 352.0)
+    );
+    assert_eq!(CompactSize::from_step(255).step(), 8);
+}

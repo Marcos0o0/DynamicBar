@@ -1968,38 +1968,40 @@ fn check_embedded() -> Result<()> {
             );
             assert_eq!(GetParent(hwnd)?, owner);
             assert!(VIEW.with(|v| v.borrow().is_none()));
-            for dpi in [96, 144, 192] {
-                view.layout(
-                    crate::controls::scale(584, dpi),
-                    crate::controls::scale(352, dpi),
-                    dpi,
-                )?;
-                let mut bounds = RECT::default();
-                GetClientRect(hwnd, &mut bounds)?;
-                assert_eq!(bounds.right, crate::controls::scale(520, dpi));
-                assert_eq!(bounds.bottom, crate::controls::scale(268, dpi));
-                let mut outer = RECT::default();
-                GetWindowRect(hwnd, &mut outer)?;
-                for reading in [false, true] {
-                    view.context.reading = reading;
-                    arrange(hwnd, &view.context)?;
-                    let mut child = GetWindow(hwnd, GW_CHILD).ok();
-                    while let Some(control) = child {
-                        if GetWindowLongPtrW(control, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
-                            let mut rect = RECT::default();
-                            GetWindowRect(control, &mut rect)?;
-                            assert!(
-                                rect.left >= outer.left
-                                    && rect.top >= outer.top
-                                    && rect.right <= outer.right
-                                    && rect.bottom <= outer.bottom
-                            );
+            for width in [584, 672, 760] {
+                for dpi in [96, 144, 192] {
+                    view.layout(
+                        crate::controls::scale(width, dpi),
+                        crate::controls::scale(352, dpi),
+                        dpi,
+                    )?;
+                    let mut bounds = RECT::default();
+                    GetClientRect(hwnd, &mut bounds)?;
+                    assert_eq!(bounds.right, crate::controls::scale(width - 64, dpi));
+                    assert_eq!(bounds.bottom, crate::controls::scale(268, dpi));
+                    let mut outer = RECT::default();
+                    GetWindowRect(hwnd, &mut outer)?;
+                    for reading in [false, true] {
+                        view.context.reading = reading;
+                        arrange(hwnd, &view.context)?;
+                        let mut child = GetWindow(hwnd, GW_CHILD).ok();
+                        while let Some(control) = child {
+                            if GetWindowLongPtrW(control, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 {
+                                let mut rect = RECT::default();
+                                GetWindowRect(control, &mut rect)?;
+                                assert!(
+                                    rect.left >= outer.left
+                                        && rect.top >= outer.top
+                                        && rect.right <= outer.right
+                                        && rect.bottom <= outer.bottom
+                                );
+                            }
+                            child = GetWindow(control, GW_HWNDNEXT).ok();
                         }
-                        child = GetWindow(control, GW_HWNDNEXT).ok();
                     }
+                    view.context.reading = false;
+                    arrange(hwnd, &view.context)?;
                 }
-                view.context.reading = false;
-                arrange(hwnd, &view.context)?;
             }
             crate::dialog_theme::check_accessible_name(hwnd, LIST, "Copias de esta sesión")?;
             view.show(true);

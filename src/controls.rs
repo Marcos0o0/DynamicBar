@@ -188,7 +188,7 @@ impl Controls {
             controls.time = button(w!("Tiempo"), OPEN_TIME)?;
             controls.copies = button(w!("Copias"), OPEN_COPIES)?;
             controls.notices = button(w!("Notificaciones"), OPEN_NOTICES)?;
-            controls.system = button(w!("Equipo"), OPEN_SYSTEM)?;
+            controls.system = button(w!("Inicio"), OPEN_SYSTEM)?;
             controls.mixer = button(w!("Mezclador de volumen…"), OPEN_MIXER)?;
             controls.activity = button(w!("En curso"), ACTIVITY)?;
             controls.volume_label = button(w!("Mezclador"), VOLUME_MIXER)?;
@@ -675,7 +675,7 @@ impl Controls {
             (self.time, crate::panel::View::Time, "Tiempo"),
             (self.copies, crate::panel::View::Copies, "Copias"),
             (self.notices, crate::panel::View::Notices, "Notificaciones"),
-            (self.system, crate::panel::View::System, "Equipo"),
+            (self.system, crate::panel::View::System, "Inicio"),
         ] {
             select_tab(handle, view == panel, label);
         }
@@ -1730,7 +1730,7 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                         crate::panel::View::Copies => "Copias",
                         crate::panel::View::Shelf => "Guardados",
                         crate::panel::View::Notices => "Notificaciones",
-                        crate::panel::View::System => "Equipo",
+                        crate::panel::View::System => "Inicio",
                     };
                     let text: Vec<_> = caption.encode_utf16().collect();
                     label[..text.len()].copy_from_slice(&text);
@@ -1881,7 +1881,17 @@ pub fn draw_slider_on(item: &NMCUSTOMDRAW, background: Option<u32>) -> LRESULT {
         );
         let dpi = GetDpiForWindow(handle).max(96);
         let active = GetFocus() == handle || GetCapture() == handle;
-        let radius = scale(if active { 5 } else { 4 }, dpi);
+        let stepped = SendMessageW(handle, TBM_GETRANGEMAX, None, None).0 == 9;
+        let radius = scale(
+            if stepped {
+                7
+            } else if active {
+                5
+            } else {
+                4
+            },
+            dpi,
+        );
         let y = (client.top + client.bottom) / 2;
         let x = (thumb.left + thumb.right) / 2;
         let enabled = IsWindowEnabled(handle).as_bool();
@@ -1919,6 +1929,15 @@ pub fn draw_slider_on(item: &NMCUSTOMDRAW, background: Option<u32>) -> LRESULT {
                 half * 2,
                 half * 2,
             );
+        }
+        if stepped {
+            solid(dc, 0x666670);
+            let dot = scale(1, dpi).max(1);
+            for step in 0..=8 {
+                let tick_x = channel.left + (channel.right - channel.left) * step / 8;
+                let tick_y = y + scale(11, dpi);
+                let _ = Ellipse(dc, tick_x - dot, tick_y - dot, tick_x + dot, tick_y + dot);
+            }
         }
         if enabled {
             solid(dc, ACCENT);
@@ -2102,7 +2121,6 @@ pub fn check_seek() -> Result<()> {
                     controls.time,
                     controls.copies,
                     controls.notices,
-                    controls.system,
                     controls.quick,
                     controls.source,
                     controls.buttons[0],

@@ -48,18 +48,12 @@ impl Dock {
         let p = p * p * (3.0 - 2.0 * p);
         let compact = match self {
             Self::Top => (size.width(occupied) as f32, 40.0),
-            Self::Left | Self::Right => (
-                64.0,
-                match size {
-                    CompactSize::Small => 104.0,
-                    CompactSize::Medium => 112.0,
-                    CompactSize::Large => 120.0,
-                },
-            ),
+            Self::Left | Self::Right => (64.0, 104.0 + f32::from(size.step()) * 4.0),
         };
+        let expanded = size.expanded();
         (
-            compact.0 + (584.0 - compact.0) * p,
-            compact.1 + (352.0 - compact.1) * p,
+            compact.0 + (expanded.0 as f32 - compact.0) * p,
+            compact.1 + (expanded.1 as f32 - compact.1) * p,
         )
     }
 

@@ -27,6 +27,8 @@ mod help;
 #[cfg(windows)]
 mod hotkeys;
 #[cfg(windows)]
+mod json;
+#[cfg(windows)]
 mod lyric_view;
 #[cfg(windows)]
 mod lyrics_provider;
@@ -84,6 +86,7 @@ struct Options {
     install: bool,
     updates: bool,
     version: bool,
+    home_previews: bool,
 }
 
 #[cfg(windows)]
@@ -93,6 +96,11 @@ impl Options {
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--render-home" if options.render_previews.is_none() => {
+                    options.render_previews =
+                        Some(args.next().ok_or("--render-home requires a folder")?.into());
+                    options.home_previews = true;
+                }
                 "--render-previews" if options.render_previews.is_none() => {
                     options.render_previews = Some(
                         args.next()
@@ -162,7 +170,11 @@ fn main() -> std::process::ExitCode {
     } else if options.install || options.updates {
         updates::launch(options.install).map_err(windows::core::Error::from)
     } else if let Some(folder) = &options.render_previews {
-        preview::render(folder)
+        if options.home_previews {
+            preview::render_home(folder)
+        } else {
+            preview::render(folder)
+        }
     } else if options.self_check {
         check(options.trace_motion)
     } else {
@@ -229,6 +241,23 @@ mod option_tests {
         let opts = Options::parse(["--self-check".into(), "--trace-motion".into()]).unwrap();
         assert!(opts.self_check && opts.trace_motion && !opts.demo);
         assert!(Options::parse(["--self-check".into(), "--demo".into()]).is_err());
+    }
+
+    #[test]
+    fn focused_home_previews_stay_isolated_from_the_live_app() {
+        let options = Options::parse(["--render-home".into(), "fixture".into()]).unwrap();
+        assert!(options.home_previews && options.render_previews.is_some());
+        assert!(
+            Options::parse(["--render-home".into(), "fixture".into(), "--demo".into()]).is_err()
+        );
+        assert!(
+            Options::parse([
+                "--render-home".into(),
+                "fixture".into(),
+                "--self-check".into()
+            ])
+            .is_err()
+        );
     }
 
     #[test]

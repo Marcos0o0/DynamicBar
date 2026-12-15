@@ -20,9 +20,10 @@ const INSTALL: i32 = 909;
 const STARTUP: i32 = 911;
 const POSITION: i32 = 912;
 const CONCENTRATION: i32 = 913;
-const SIZE_SMALL: i32 = 914;
-const SIZE_MEDIUM: i32 = 915;
-const SIZE_LARGE: i32 = 916;
+const TBM_GETPOS: u32 = WM_USER;
+const SIZE_SLIDER: i32 = 914;
+const SIZE_VALUE: i32 = 915;
+const SIZE_RESET: i32 = 944;
 const HOVER: i32 = 921;
 const SHOW_GLOW: i32 = 922;
 const REDUCE: i32 = 923;
@@ -41,9 +42,9 @@ const CATEGORIES: [i32; 4] = [940, 941, 942, 943];
 const PAGES: [&[i32]; 4] = [
     &[
         917,
-        SIZE_SMALL,
-        SIZE_MEDIUM,
-        SIZE_LARGE,
+        SIZE_SLIDER,
+        SIZE_VALUE,
+        SIZE_RESET,
         CORNER_PREVIEW,
         CORNERS,
         ACCENT,
@@ -359,6 +360,36 @@ fn choose_accent(hwnd: HWND, current: Accent) -> Option<Accent> {
             .and_then(|index| values.get(index as usize).copied())
     }
 }
+fn size_label(hwnd: HWND) {
+    unsafe {
+        if let Ok(slider) = GetDlgItem(Some(hwnd), SIZE_SLIDER) {
+            let step = (SendMessageW(slider, TBM_GETPOS, None, None).0 as u8).saturating_sub(1);
+            let text: Vec<_> = format!(
+                "{} de 9{}",
+                step + 1,
+                match step {
+                    0 => " · Mínimo",
+                    2 => " · Normal",
+                    8 => " · Máximo",
+                    _ => "",
+                }
+            )
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+            let _ = SetDlgItemTextW(hwnd, SIZE_VALUE, PCWSTR(text.as_ptr()));
+            if let Ok(reset) = GetDlgItem(Some(hwnd), SIZE_RESET) {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
+                    reset,
+                    step != CompactSize::Medium.step(),
+                );
+            }
+            if let Ok(preview) = GetDlgItem(Some(hwnd), CORNER_PREVIEW) {
+                let _ = InvalidateRect(Some(preview), None, false);
+            }
+        }
+    }
+}
 fn sync_options(hwnd: HWND) {
     unsafe {
         let concentration = checked(hwnd, CONCENTRATION);
@@ -399,17 +430,28 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 let saved = SaveDC(dc);
                 let _ = SetDCBrushColor(dc, crate::controls::rgb(0x1c1d22));
                 FillRect(dc, &item.rcItem, HBRUSH(GetStockObject(DC_BRUSH).0));
-                let width = (item.rcItem.right - item.rcItem.left) as f32;
+                let available = (item.rcItem.right - item.rcItem.left) as f32;
+                let step = GetDlgItem(Some(hwnd), SIZE_SLIDER)
+                    .map(|slider| {
+                        SendMessageW(slider, TBM_GETPOS, None, None)
+                            .0
+                            .saturating_sub(1) as u8
+                    })
+                    .unwrap_or((*ctx).initial.compact_size.step());
+                let compact_width = CompactSize::from_step(step).width(true) as f32;
+                let width =
+                    available * compact_width / CompactSize::from_step(8).width(true) as f32;
+                let left = item.rcItem.left + ((available - width) / 2.0).round() as i32;
                 let height = (item.rcItem.bottom - item.rcItem.top) as f32;
                 let points: Vec<_> = dynamicbar_native_preview::visual::bar_outline_rounded(
-                    100.0,
-                    50.0,
+                    compact_width,
+                    40.0,
                     (*ctx).initial.corner_rounding,
                 )
                 .into_iter()
                 .map(|(x, y)| POINT {
-                    x: item.rcItem.left + (x * width / 100.0).round() as i32,
-                    y: item.rcItem.top + (y * height / 50.0).round() as i32,
+                    x: left + (x * width / compact_width).round() as i32,
+                    y: item.rcItem.top + (y * height / 40.0).round() as i32,
                 })
                 .collect();
                 SelectObject(dc, GetStockObject(DC_BRUSH));
@@ -428,6 +470,26 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         return unsafe {
             crate::popup_menu::menu_char((w.0 & 0xffff) as u16, HMENU(l.0 as *mut _)).0
         };
+    }
+    if message == WM_NOTIFY && l.0 != 0 {
+        let header = unsafe { &*(l.0 as *const NMHDR) };
+        if header.idFrom == SIZE_SLIDER as usize
+            && header.code == NM_CUSTOMDRAW
+            && !crate::dialog_theme::high_contrast()
+        {
+            return crate::controls::draw_slider_on(
+                unsafe { &*(l.0 as *const NMCUSTOMDRAW) },
+                Some(0x1c1d22),
+            )
+            .0;
+        }
+    }
+    if message == WM_HSCROLL
+        && l.0 != 0
+        && unsafe { GetDlgCtrlID(HWND(l.0 as *mut _)) } == SIZE_SLIDER
+    {
+        size_label(hwnd);
+        return 1;
     }
     if let Some(result) = crate::dialog_theme::message(hwnd, message, w, l) {
         return result;
@@ -465,21 +527,26 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 (REDUCE, context.initial.reduce_motion),
                 (LYRICS, context.initial.lyrics_enabled),
                 (NOTICE_PRIVACY, context.initial.notifications_private),
-                (
-                    SIZE_SMALL,
-                    context.initial.compact_size == CompactSize::Small,
-                ),
-                (
-                    SIZE_MEDIUM,
-                    context.initial.compact_size == CompactSize::Medium,
-                ),
-                (
-                    SIZE_LARGE,
-                    context.initial.compact_size == CompactSize::Large,
-                ),
             ] {
                 set_check(hwnd, id, value);
             }
+            let slider = GetDlgItem(Some(hwnd), SIZE_SLIDER).unwrap();
+            SendMessageW(
+                slider,
+                TBM_SETRANGE,
+                Some(WPARAM(1)),
+                Some(LPARAM((9 << 16) | 1)),
+            );
+            SendMessageW(slider, TBM_SETLINESIZE, None, Some(LPARAM(1)));
+            SendMessageW(slider, TBM_SETPAGESIZE, None, Some(LPARAM(1)));
+            SendMessageW(
+                slider,
+                TBM_SETPOS,
+                Some(WPARAM(1)),
+                Some(LPARAM(context.initial.compact_size.step() as isize + 1)),
+            );
+            size_label(hwnd);
+            let _ = crate::dialog_theme::accessible_name(hwnd, SIZE_SLIDER, "Tamaño de la barra");
             accent_label(hwnd, context.initial.accent);
             spread_label(hwnd, context.initial.color_spread);
             sync_options(hwnd);
@@ -523,6 +590,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         if context.is_null() {
             return 0;
         }
+        if message == WM_COMMAND && w.0 & 0xffff == SIZE_RESET as usize {
+            if let Ok(slider) = GetDlgItem(Some(hwnd), SIZE_SLIDER) {
+                SendMessageW(
+                    slider,
+                    TBM_SETPOS,
+                    Some(WPARAM(1)),
+                    Some(LPARAM(isize::from(CompactSize::Medium.step()) + 1)),
+                );
+                size_label(hwnd);
+            }
+            return 1;
+        }
         if message == WM_COMMAND
             && let Some(index) = CATEGORIES
                 .iter()
@@ -547,13 +626,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
                 hide_fullscreen: checked(hwnd, HIDE),
                 auto_hide: checked(hwnd, AUTO_HIDE),
                 concentration: checked(hwnd, CONCENTRATION),
-                compact_size: if checked(hwnd, SIZE_SMALL) {
-                    CompactSize::Small
-                } else if checked(hwnd, SIZE_LARGE) {
-                    CompactSize::Large
-                } else {
-                    CompactSize::Medium
-                },
+                compact_size: CompactSize::from_step(
+                    SendMessageW(
+                        GetDlgItem(Some(hwnd), SIZE_SLIDER).unwrap(),
+                        TBM_GETPOS,
+                        None,
+                        None,
+                    )
+                    .0
+                    .saturating_sub(1) as u8,
+                ),
                 volume_wheel: checked(hwnd, WHEEL),
                 glow_motion: checked(hwnd, GLOW),
                 hover_preview: checked(hwnd, HOVER),
@@ -802,46 +884,40 @@ fn template() -> Vec<u32> {
             [291, 12, 87, 22],
             "Clima",
         ),
+        (917, "STATIC", 0, [16, 49, 240, 12], "Tamaño de la barra"),
         (
-            917,
+            SIZE_SLIDER,
+            "msctls_trackbar32",
+            WS_TABSTOP.0 | TBS_AUTOTICKS,
+            [16, 66, 240, 28],
+            "Tamaño de la barra",
+        ),
+        (
+            SIZE_VALUE,
             "STATIC",
             0,
-            [16, 49, 170, 12],
-            "Tamaño de la barra cerrada",
+            [266, 49, 108, 14],
+            "3 de 9 · Normal",
         ),
         (
-            SIZE_SMALL,
+            SIZE_RESET,
             "BUTTON",
-            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32 | WS_GROUP.0,
-            [16, 68, 114, 22],
-            "Pequeña",
-        ),
-        (
-            SIZE_MEDIUM,
-            "BUTTON",
-            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
-            [138, 68, 114, 22],
-            "Mediana",
-        ),
-        (
-            SIZE_LARGE,
-            "BUTTON",
-            WS_TABSTOP.0 | BS_AUTORADIOBUTTON as u32,
-            [260, 68, 114, 22],
-            "Grande",
+            WS_TABSTOP.0,
+            [266, 68, 108, 22],
+            "Tamaño normal",
         ),
         (
             CORNER_PREVIEW,
             "STATIC",
             SS_OWNERDRAW.0,
-            [16, 104, 42, 20],
-            "Vista previa de esquinas",
+            [16, 104, 72, 20],
+            "Vista previa del tamaño y las esquinas",
         ),
         (
             CORNERS,
             "BUTTON",
             WS_TABSTOP.0,
-            [68, 104, 160, 20],
+            [98, 104, 130, 20],
             "Esquinas: Suaves ▾",
         ),
         (
@@ -1101,7 +1177,11 @@ pub fn check() -> Result<()> {
                 hwnd.0
             );
             assert!(checked(hwnd, WHEEL) && checked(hwnd, GLOW) && !checked(hwnd, HIDE));
-            assert!(checked(hwnd, SIZE_MEDIUM) && !checked(hwnd, CONCENTRATION));
+            assert_eq!(
+                SendMessageW(GetDlgItem(Some(hwnd), SIZE_SLIDER)?, TBM_GETPOS, None, None).0,
+                3
+            );
+            assert!(!checked(hwnd, CONCENTRATION));
             assert!(checked(hwnd, HOVER));
             assert!(checked(hwnd, SHOW_GLOW) && !checked(hwnd, REDUCE));
             assert!(checked(hwnd, LYRICS));
@@ -1133,22 +1213,29 @@ pub fn check() -> Result<()> {
             context.initial.accent = Accent::Sand;
             accent_label(hwnd, Accent::Sand);
             SendMessageW(GetDlgItem(Some(hwnd), HOVER)?, BM_CLICK, None, None);
+            let slider = GetDlgItem(Some(hwnd), SIZE_SLIDER)?;
+            crate::dialog_theme::check_accessible_name(hwnd, SIZE_SLIDER, "Tamaño de la barra")?;
+            assert_eq!(SendMessageW(slider, TBM_GETRANGEMIN, None, None).0, 1);
+            assert_eq!(SendMessageW(slider, TBM_GETRANGEMAX, None, None).0, 9);
+            assert_eq!(SendMessageW(slider, TBM_GETPAGESIZE, None, None).0, 1);
+            SendMessageW(slider, WM_KEYDOWN, Some(WPARAM(0x23)), None);
+            assert_eq!(SendMessageW(slider, TBM_GETPOS, None, None).0, 9);
+            SendMessageW(slider, WM_KEYDOWN, Some(WPARAM(0x25)), None);
+            assert_eq!(SendMessageW(slider, TBM_GETPOS, None, None).0, 8);
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(SIZE_RESET as usize)), None);
             assert_eq!(
-                GetWindowLongPtrW(GetDlgItem(Some(hwnd), SIZE_SMALL)?, GWL_STYLE) as u32 & 0xf,
-                BS_AUTORADIOBUTTON as u32
+                SendMessageW(slider, TBM_GETPOS, None, None).0,
+                3,
+                "Normal must restore the default size without touching other choices"
             );
-            SendMessageW(GetDlgItem(Some(hwnd), SIZE_LARGE)?, BM_CLICK, None, None);
+            assert_eq!(context.initial.accent, Accent::Sand);
+            assert_eq!(context.initial.corner_rounding, 3);
             assert!(
-                checked(hwnd, SIZE_LARGE)
-                    && !checked(hwnd, SIZE_MEDIUM)
-                    && !checked(hwnd, SIZE_SMALL)
+                !root.join("preferences.db").exists(),
+                "Size preview must not save early"
             );
-            SendMessageW(GetDlgItem(Some(hwnd), SIZE_SMALL)?, BM_CLICK, None, None);
-            assert!(
-                checked(hwnd, SIZE_SMALL)
-                    && !checked(hwnd, SIZE_MEDIUM)
-                    && !checked(hwnd, SIZE_LARGE)
-            );
+            SendMessageW(slider, TBM_SETPOS, Some(WPARAM(1)), Some(LPARAM(6)));
+            size_label(hwnd);
             SendMessageW(GetDlgItem(Some(hwnd), CONCENTRATION)?, BM_CLICK, None, None);
             assert!(checked(hwnd, CONCENTRATION));
             assert_eq!(
@@ -1172,7 +1259,7 @@ pub fn check() -> Result<()> {
             assert_eq!(saved.corner_rounding, 3);
             assert_eq!(saved.accent, Accent::Sand);
             assert_eq!(saved.color_spread, 3);
-            assert_eq!(saved.compact_size, CompactSize::Small);
+            assert_eq!(saved.compact_size, CompactSize::from_step(5));
             context.initial = saved;
             context.result = None;
             let cancelled = CreateDialogIndirectParamW(
@@ -1190,11 +1277,28 @@ pub fn check() -> Result<()> {
             context.initial.accent = Accent::Ocean;
             accent_label(cancelled, Accent::Ocean);
             SendMessageW(
-                GetDlgItem(Some(cancelled), SIZE_LARGE)?,
-                BM_CLICK,
-                None,
+                GetDlgItem(Some(cancelled), SIZE_SLIDER)?,
+                TBM_SETPOS,
+                Some(WPARAM(1)),
+                Some(LPARAM(8)),
+            );
+            SendMessageW(
+                cancelled,
+                WM_COMMAND,
+                Some(WPARAM(SIZE_RESET as usize)),
                 None,
             );
+            assert_eq!(
+                SendMessageW(
+                    GetDlgItem(Some(cancelled), SIZE_SLIDER)?,
+                    TBM_GETPOS,
+                    None,
+                    None
+                )
+                .0,
+                3
+            );
+            assert_eq!(Preferences::load(&root)?, saved);
             SendMessageW(
                 cancelled,
                 WM_COMMAND,

@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 . "$PSScriptRoot\..\pc-tools\core.ps1"
 . "$PSScriptRoot\..\updates\ui.ps1" -Mode Install -Source $PSCommandPath -CurrentVersion '0.5.0'
 $script:checks=0
@@ -32,7 +32,7 @@ try {
     $payload=Join-Path $root 'payload.exe'
     [IO.File]::WriteAllText($payload,'synthetic-new-app')
     $fixtureRelease=[pscustomobject]@{version='0.5.0';size=(Get-Item -LiteralPath $payload).Length;sha256=(Get-FileHash -LiteralPath $payload -Algorithm SHA256).Hash}
-    foreach ($case in @('Fresh','FreshBusy','FreshOptOut','ReinstallDisabled','ReinstallEnabled','Foreign','WindowsDisabled','Update','RollbackExisting','RollbackFresh','RollbackPartialWrite','RollbackShortcut','ReinstallTinted','RollbackTinted')) {
+    foreach ($case in @('Fresh','FreshBusy','FreshOptOut','ReinstallDisabled','ReinstallEnabled','Foreign','WindowsDisabled','Update','RollbackExisting','RollbackFresh','RollbackPartialWrite','RollbackShortcut','ReinstallTinted','RollbackTinted','ReinstallStepped','RollbackStepped')) {
         $fixture=Join-Path $root $case
         $installDir=Join-Path $fixture 'install'
         $target=Join-Path $installDir 'DynamicBar.exe'
@@ -40,7 +40,7 @@ try {
         $profile=Split-Path $profileLock -Parent
         $startupCommand=New-StartupCommand $target
         [IO.Directory]::CreateDirectory($installDir) | Out-Null
-        $existing=$case -in @('ReinstallDisabled','ReinstallEnabled','Update','RollbackExisting','RollbackPartialWrite','RollbackShortcut','ReinstallTinted','RollbackTinted')
+        $existing=$case -in @('ReinstallDisabled','ReinstallEnabled','Update','RollbackExisting','RollbackPartialWrite','RollbackShortcut','ReinstallTinted','RollbackTinted','ReinstallStepped','RollbackStepped')
         if ($existing) {[IO.File]::WriteAllText($target,'synthetic-old-app')}
         $script:registration=$null;$script:approval=$null;$script:failure=''
         $Mode=if ($case -eq 'Update') {'Check'} else {'Install'}
@@ -51,14 +51,16 @@ try {
         if ($case -in @('ReinstallEnabled','RollbackExisting')) {$script:registration=[pscustomobject]@{Value=$startupCommand;Kind=[Microsoft.Win32.RegistryValueKind]::ExpandString}}
         if ($case -eq 'Foreign') {$script:registration=[pscustomobject]@{Value='foreign.exe';Kind=[Microsoft.Win32.RegistryValueKind]::String};$startupChoice.Enabled=$false;$startupState.CanChange=$false}
         if ($case -eq 'WindowsDisabled') {$script:registration=[pscustomobject]@{Value=$startupCommand;Kind=[Microsoft.Win32.RegistryValueKind]::String};$script:approval=[pscustomobject]@{Value=[byte[]](3,0,0,0,1,2,3,4,5,6,7,8);Kind=[Microsoft.Win32.RegistryValueKind]::Binary}}
-        if ($case -in @('RollbackExisting','RollbackFresh','RollbackTinted')) {$script:failure='launch'}
+        if ($case -in @('RollbackExisting','RollbackFresh','RollbackTinted','RollbackStepped')) {$script:failure='launch'}
         if ($case -eq 'RollbackPartialWrite') {$script:failure='startup-write'}
         if ($case -eq 'RollbackShortcut') {$script:failure='shortcut'}
         $priorPreference=$null
         if ($existing) {
             Set-LyricsPreference $profile $true | Out-Null
-            if ($case -in @('ReinstallTinted','RollbackTinted')) {
-                [IO.File]::WriteAllBytes((Join-Path $profile 'preferences.db'),([Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]87+[byte]115+[byte]63))
+            if ($case -in @('ReinstallTinted','RollbackTinted','ReinstallStepped','RollbackStepped')) {
+                $preferenceBytes=[Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]87+[byte]115+[byte]63
+                if ($case -like '*Stepped') { $preferenceBytes[7]=[byte][char]'4'; $preferenceBytes += [byte]8 }
+                [IO.File]::WriteAllBytes((Join-Path $profile 'preferences.db'),$preferenceBytes)
             }
             $priorPreference=[Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $profile 'preferences.db')))
         }
@@ -84,15 +86,16 @@ try {
         } else {
             Assert (!$failed) "$case install failed"
             Assert ([IO.File]::ReadAllText($target) -ceq 'synthetic-new-app') "$case failed to install payload"
-            if ($case -in @('Fresh','FreshBusy','ReinstallEnabled','WindowsDisabled','ReinstallTinted')) {Assert ($null -ne $script:registration -and $script:registration.Value -ceq ('"'+$target+'"')) "$case lost exact startup target"}
+            if ($case -in @('Fresh','FreshBusy','ReinstallEnabled','WindowsDisabled','ReinstallTinted','ReinstallStepped')) {Assert ($null -ne $script:registration -and $script:registration.Value -ceq ('"'+$target+'"')) "$case lost exact startup target"}
             elseif ($case -eq 'Foreign') {Assert ($script:registration.Value -ceq 'foreign.exe') 'Foreign entry was overwritten'}
             else {Assert ($null -eq $script:registration) "$case enabled startup unexpectedly"}
             if ($case -eq 'ReinstallEnabled') {Assert ($script:registration.Kind -eq [Microsoft.Win32.RegistryValueKind]::ExpandString) 'Reinstall rewrote an unchanged registry kind'}
             if ($case -eq 'WindowsDisabled') {Assert ($script:approval.Value[0] -eq 3 -and $script:approval.Value[11] -eq 8) 'OS startup approval was modified'}
             if ($case -eq 'Update') {Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $profile 'preferences.db'))) -ceq $priorPreference) 'Update changed privacy preferences'}
         }
-        if ($case -eq 'ReinstallTinted') {
+        if ($case -in @('ReinstallTinted','ReinstallStepped')) {
             $written=[IO.File]::ReadAllBytes((Join-Path $profile 'preferences.db'))
+            if ($case -eq 'ReinstallStepped') { Assert ($written.Length -eq 12 -and $written[11] -eq 8) 'Reinstall lost custom bar size' }
             Assert ($written[8] -eq 87 -and $written[9] -eq 115 -and $written[10] -eq 62) 'Reinstall changed tint, privacy or interaction choices'
         }
         foreach ($name in $preserved.Keys) {

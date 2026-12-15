@@ -64,9 +64,10 @@ impl Motion {
     pub fn size_for(&self, media: bool, size: crate::preferences::CompactSize) -> (f32, f32) {
         let progress = shaped_progress(self.progress);
         let compact_width = size.width(media) as f32;
+        let expanded = size.expanded();
         (
-            compact_width + (584.0 - compact_width) * progress,
-            40.0 + 312.0 * progress,
+            compact_width + (expanded.0 as f32 - compact_width) * progress,
+            40.0 + (expanded.1 as f32 - 40.0) * progress,
         )
     }
 }

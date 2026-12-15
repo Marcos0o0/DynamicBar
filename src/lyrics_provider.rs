@@ -352,7 +352,7 @@ fn fetch(song: &Song) -> (Answer, bool) {
     }
 }
 fn parse_response(song: &Song, json: &str) -> windows::core::Result<Option<Lyrics>> {
-    let object = JsonObject::Parse(&HSTRING::from(json))?;
+    let object = crate::json::parse(json)?;
     Ok(parse_object(song, &object))
 }
 fn parse_object(song: &Song, object: &JsonObject) -> Option<Lyrics> {
@@ -560,6 +560,7 @@ mod tests {
 
     #[test]
     fn json_requires_synced_content_and_matching_metadata() {
+        let _serial = crate::json::TEST_APARTMENTS.lock().unwrap();
         unsafe {
             RoInitialize(RO_INIT_MULTITHREADED).unwrap();
         }
@@ -609,6 +610,7 @@ mod tests {
     #[test]
     #[ignore = "Explicit network probe with public example metadata; not part of offline tests"]
     fn public_provider_smoke() {
+        let _serial = crate::json::TEST_APARTMENTS.lock().unwrap();
         unsafe {
             RoInitialize(RO_INIT_MULTITHREADED).unwrap();
         }

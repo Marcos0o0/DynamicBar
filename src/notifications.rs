@@ -162,6 +162,10 @@ impl History {
             )
         })
     }
+    pub fn preview_started(&self, now: Instant) -> Option<Instant> {
+        let (started, _) = self.preview.as_ref()?;
+        (now.saturating_duration_since(*started) < Duration::from_secs(5)).then_some(*started)
+    }
     pub fn preview_app_id(&self, now: Instant) -> Option<&str> {
         let (at, notice) = self.preview.as_ref()?;
         (now.saturating_duration_since(*at) < Duration::from_secs(5))

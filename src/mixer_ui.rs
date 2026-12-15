@@ -1081,39 +1081,44 @@ fn check_embedded() -> Result<()> {
             assert_eq!(GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_POPUP.0, 0);
             assert!(panel.context.worker.is_none());
             crate::dialog_theme::check_embedded_backdrop(owner, hwnd, 906)?;
-            for dpi in [96, 144, 192] {
-                let s = |value| crate::controls::scale(value, dpi);
-                panel.layout(s(584), s(352), dpi)?;
-                let mut bounds = RECT::default();
-                GetClientRect(hwnd, &mut bounds)?;
-                assert_eq!((bounds.right, bounds.bottom), (s(520), s(274)));
-                let mut item = GetWindow(hwnd, GW_CHILD).ok();
-                while let Some(child) = item {
-                    let mut rect = RECT::default();
-                    GetWindowRect(child, &mut rect)?;
-                    MapWindowPoints(
-                        None,
-                        Some(hwnd),
-                        std::slice::from_raw_parts_mut((&mut rect as *mut RECT).cast::<POINT>(), 2),
-                    );
-                    assert!(
-                        rect.left >= 0
-                            && rect.top >= 0
-                            && rect.right <= bounds.right
-                            && rect.bottom <= bounds.bottom,
-                        "Embedded mixer control overflows at {dpi} DPI"
-                    );
-                    item = GetWindow(child, GW_HWNDNEXT).ok();
-                }
-                for slot in 0..VISIBLE {
-                    let icon = control(hwnd, FIRST + slot as i32 * 10);
-                    let mut rect = RECT::default();
-                    GetClientRect(icon, &mut rect)?;
-                    assert_eq!((rect.right, rect.bottom), (s(32), s(32)));
-                    assert_eq!(
-                        GetWindowLongPtrW(icon, GWL_STYLE) as u32 & SS_TYPEMASK.0,
-                        SS_OWNERDRAW.0
-                    );
+            for width in [584, 672, 760] {
+                for dpi in [96, 144, 192] {
+                    let s = |value| crate::controls::scale(value, dpi);
+                    panel.layout(s(width), s(352), dpi)?;
+                    let mut bounds = RECT::default();
+                    GetClientRect(hwnd, &mut bounds)?;
+                    assert_eq!((bounds.right, bounds.bottom), (s(width - 64), s(274)));
+                    let mut item = GetWindow(hwnd, GW_CHILD).ok();
+                    while let Some(child) = item {
+                        let mut rect = RECT::default();
+                        GetWindowRect(child, &mut rect)?;
+                        MapWindowPoints(
+                            None,
+                            Some(hwnd),
+                            std::slice::from_raw_parts_mut(
+                                (&mut rect as *mut RECT).cast::<POINT>(),
+                                2,
+                            ),
+                        );
+                        assert!(
+                            rect.left >= 0
+                                && rect.top >= 0
+                                && rect.right <= bounds.right
+                                && rect.bottom <= bounds.bottom,
+                            "Embedded mixer control overflows at {dpi} DPI"
+                        );
+                        item = GetWindow(child, GW_HWNDNEXT).ok();
+                    }
+                    for slot in 0..VISIBLE {
+                        let icon = control(hwnd, FIRST + slot as i32 * 10);
+                        let mut rect = RECT::default();
+                        GetClientRect(icon, &mut rect)?;
+                        assert_eq!((rect.right, rect.bottom), (s(32), s(32)));
+                        assert_eq!(
+                            GetWindowLongPtrW(icon, GWL_STYLE) as u32 & SS_TYPEMASK.0,
+                            SS_OWNERDRAW.0
+                        );
+                    }
                 }
             }
             panel.show(true);

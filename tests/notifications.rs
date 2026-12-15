@@ -293,3 +293,15 @@ fn notification_badge_clicks_cover_the_whole_icon_at_every_scale() {
     }
     assert!(!badge_hit(0, 0, 96, false, 0, 0));
 }
+
+#[test]
+fn notice_motion_expires_and_suppression_removes_its_start() {
+    let now = Instant::now();
+    let mut h = History::default();
+    h.ingest(vec![], now, false);
+    h.ingest(vec![notice(1, "Chat")], now, false);
+    assert_eq!(h.preview_started(now), Some(now));
+    assert_eq!(h.preview_started(now + Duration::from_secs(5)), None);
+    h.dismiss_preview();
+    assert_eq!(h.preview_started(now), None);
+}

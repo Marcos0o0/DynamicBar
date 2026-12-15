@@ -1,5 +1,19 @@
 use std::time::{Duration, Instant};
 
+/// One short attention cue; None means the frame clock can stop.
+pub fn notice_pulse(elapsed: Duration) -> Option<f32> {
+    let ms = elapsed.as_secs_f32() * 1000.0;
+    if ms >= 650.0 {
+        return None;
+    }
+    let t = if ms < 120.0 {
+        ms / 120.0
+    } else {
+        (650.0 - ms) / 530.0
+    };
+    Some(t * t * (3.0 - 2.0 * t))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CopyKind {
     Text,
@@ -130,5 +144,21 @@ mod tests {
         state.set(false, 100, 0);
         assert_eq!(state.value(100), 0.0);
         assert!(!state.active(100));
+    }
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+    #[test]
+    fn notice_pulse_is_finite_and_has_one_short_peak() {
+        assert_eq!(notice_pulse(Duration::ZERO), Some(0.0));
+        assert!(notice_pulse(Duration::from_millis(120)).unwrap() > 0.9);
+        assert!(notice_pulse(Duration::from_millis(400)).unwrap() < 0.5);
+        assert_eq!(notice_pulse(Duration::from_millis(650)), None);
+        assert_eq!(notice_pulse(Duration::MAX), None);
+        for ms in 0..650 {
+            assert!((0.0..=1.0).contains(&notice_pulse(Duration::from_millis(ms)).unwrap()));
+        }
     }
 }

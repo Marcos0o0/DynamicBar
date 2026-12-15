@@ -10,15 +10,18 @@ pub enum View {
 }
 
 impl View {
+    pub fn for_playback(playing: bool) -> Self {
+        if playing { Self::Music } else { Self::System }
+    }
     /// Header bounds in DIPs, shared by the controls owned by both panels.
     pub fn navigation_bounds(self) -> (i32, i32, i32, i32) {
         let (left, width) = match self {
-            Self::Music => (32, 54),
-            Self::Time => (88, 54),
-            Self::Copies => (144, 52),
-            Self::Shelf => (198, 82),
-            Self::Notices => (282, 100),
-            Self::System => (384, 48),
+            Self::Music => (82, 54),
+            Self::Time => (138, 54),
+            Self::Copies => (194, 52),
+            Self::Shelf => (248, 82),
+            Self::Notices => (332, 100),
+            Self::System => (32, 48),
         };
         (left, 14, width, 28)
     }
@@ -105,5 +108,16 @@ mod tests {
         assert_eq!(super::reveal(0.75), 1.0);
         assert_eq!(super::reveal(1.0), 1.0);
         assert_eq!(super::reveal(-1.0), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::View;
+    #[test]
+    fn playback_routes_to_music_only_when_actually_playing() {
+        assert_eq!(View::for_playback(true), View::Music);
+        assert_eq!(View::for_playback(false), View::System);
+        assert_eq!(View::System.navigation_bounds().0, 32);
     }
 }

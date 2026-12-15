@@ -316,6 +316,8 @@ fn failed_legacy_backup_keeps_the_old_settings_and_current_saves_need_no_backup(
     assert!(Preferences::default().save(&root).is_err());
     assert_eq!(fs::read(root.join("preferences.db")).unwrap(), legacy);
     fs::write(root.join("preferences.db"), b"DBPREFS3\x03\x00\x01").unwrap();
+    assert!(Preferences::default().save(&root).is_err());
+    fs::write(root.join("preferences.db"), b"DBPREFS4\x03\x00\x01\x02").unwrap();
     Preferences::default().save(&root).unwrap();
     assert_eq!(
         fs::read(root.join("preferences-backups")).unwrap(),
@@ -418,5 +420,55 @@ fn color_coverage_round_trips_without_changing_privacy_and_loads_old_profiles() 
     fs::write(root.join("preferences.db"), original).unwrap();
     assert!(Preferences::load(&root).is_err());
     assert_eq!(fs::read(root.join("preferences.db")).unwrap(), original);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stepped_sizes_round_trip_without_changing_other_preferences() {
+    let root = fixture();
+    for step in 0..=8 {
+        let size = CompactSize::from_step(step);
+        assert_eq!(size.step(), step);
+        let value = Preferences {
+            compact_size: size,
+            color_spread: 3,
+            notifications_private: true,
+            ..Preferences::default()
+        };
+        value.save(&root).unwrap();
+        assert_eq!(Preferences::load(&root).unwrap(), value);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stepped_format_rejects_unknown_sizes_and_preserves_v3_on_migration() {
+    let root = fixture();
+    fs::create_dir_all(&root).unwrap();
+    for step in [9, 255] {
+        let mut bytes = b"DBPREFS4\x03\x00\x01\x00".to_vec();
+        bytes[11] = step;
+        fs::write(root.join("preferences.db"), &bytes).unwrap();
+        assert!(Preferences::load(&root).is_err());
+        assert_eq!(fs::read(root.join("preferences.db")).unwrap(), bytes);
+    }
+    for (code, size) in [
+        (0, CompactSize::Medium),
+        (1, CompactSize::Small),
+        (2, CompactSize::Large),
+    ] {
+        let mut bytes = b"DBPREFS3\x03\x70\x3f".to_vec();
+        bytes[8] |= code << 4;
+        fs::write(root.join("preferences.db"), &bytes).unwrap();
+        let settings = Preferences::load(&root).unwrap();
+        assert_eq!(settings.compact_size, size);
+        settings.save(&root).unwrap();
+        assert_eq!(Preferences::load(&root).unwrap(), settings);
+        assert!(
+            fs::read_dir(root.join("preferences-backups"))
+                .unwrap()
+                .any(|entry| fs::read(entry.unwrap().path()).unwrap() == bytes)
+        );
+    }
     fs::remove_dir_all(root).unwrap();
 }

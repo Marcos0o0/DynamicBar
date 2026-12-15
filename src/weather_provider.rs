@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    Data::Json::JsonObject,
     Win32::{Foundation::*, Networking::WinHttp::*, System::WinRT::*, UI::WindowsAndMessaging::*},
     core::{HSTRING, PCWSTR, Result, w},
 };
@@ -105,7 +104,7 @@ fn fetch(config: &Config) -> Result<Reading> {
     }
 }
 fn parse(json: &str) -> Result<Reading> {
-    let object = JsonObject::Parse(&HSTRING::from(json))?;
+    let object = crate::json::parse(json)?;
     let units = object.GetNamedObject(&HSTRING::from("current_units"))?;
     if units
         .GetNamedString(&HSTRING::from("temperature_2m"))?
@@ -263,6 +262,7 @@ mod tests {
     use super::*;
     #[test]
     fn response_requires_celsius_valid_values_and_a_current_timestamp() {
+        let _serial = crate::json::TEST_APARTMENTS.lock().unwrap();
         let apartment = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
         let now = dynamicbar_native_preview::reminders::unix_now();
         let valid = format!(
@@ -282,6 +282,7 @@ mod tests {
     #[test]
     #[ignore = "Explicit public weather probe for Temuco; no IP lookup or profile changes"]
     fn public_temuco_weather() {
+        let _serial = crate::json::TEST_APARTMENTS.lock().unwrap();
         let apartment = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
         let config = Config::parse("NUNVIWEATHER1\n1\nTemuco\n-38.74\n-72.59").unwrap();
         assert!(

@@ -79,24 +79,43 @@ fn cover() -> Arc<Cover> {
 }
 
 pub fn render(folder: &Path) -> Result<()> {
+    render_scenes(folder, None)
+}
+pub fn render_home(folder: &Path) -> Result<()> {
+    render_scenes(
+        folder,
+        Some(&[
+            "system",
+            "system-weather",
+            "music",
+            "compact",
+            "compact-small",
+            "compact-notice-arrival",
+            "compact-notice-rest",
+        ]),
+    )
+}
+fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
     std::fs::create_dir_all(folder)?;
-    crate::mixer_ui::render(&folder.join("mixer.bmp"), false)?;
-    crate::mixer_ui::render(&folder.join("mixer-empty.bmp"), true)?;
-    crate::window::check_transition(Some(folder), false)?;
-    crate::popup_menu::render(&folder.join("controls-menu.bmp"))?;
-    crate::settings_dialog::render(&folder.join("settings.bmp"))?;
-    crate::detail_dialog::render_guide(&folder.join("guide.bmp"), crate::help::TEXT)?;
-    crate::notification_ui::render(&folder.join("notifications.bmp"), false)?;
-    crate::notification_ui::render(&folder.join("notifications-empty.bmp"), true)?;
-    crate::clipboard_ui::render(&folder.join("copies.bmp"), 3, false)?;
-    crate::clipboard_ui::render(&folder.join("copies-empty.bmp"), 0, false)?;
-    crate::clipboard_ui::render(&folder.join("copies-full.bmp"), 50, false)?;
-    crate::clipboard_ui::render(&folder.join("copies-undo.bmp"), 3, true)?;
-    crate::duration_dialog::render(&folder.join("duration.bmp"), false)?;
-    crate::duration_dialog::render(&folder.join("reminder-delay.bmp"), true)?;
-    crate::detail_dialog::render(&folder.join("detail.bmp"))?;
-    crate::reminder_dialog::render(&folder.join("reminder.bmp"), false)?;
-    crate::reminder_dialog::render(&folder.join("reminder-invalid.bmp"), true)?;
+    if selected.is_none() {
+        crate::mixer_ui::render(&folder.join("mixer.bmp"), false)?;
+        crate::mixer_ui::render(&folder.join("mixer-empty.bmp"), true)?;
+        crate::window::check_transition(Some(folder), false)?;
+        crate::popup_menu::render(&folder.join("controls-menu.bmp"))?;
+        crate::settings_dialog::render(&folder.join("settings.bmp"))?;
+        crate::detail_dialog::render_guide(&folder.join("guide.bmp"), crate::help::TEXT)?;
+        crate::notification_ui::render(&folder.join("notifications.bmp"), false)?;
+        crate::notification_ui::render(&folder.join("notifications-empty.bmp"), true)?;
+        crate::clipboard_ui::render(&folder.join("copies.bmp"), 3, false)?;
+        crate::clipboard_ui::render(&folder.join("copies-empty.bmp"), 0, false)?;
+        crate::clipboard_ui::render(&folder.join("copies-full.bmp"), 50, false)?;
+        crate::clipboard_ui::render(&folder.join("copies-undo.bmp"), 3, true)?;
+        crate::duration_dialog::render(&folder.join("duration.bmp"), false)?;
+        crate::duration_dialog::render(&folder.join("reminder-delay.bmp"), true)?;
+        crate::detail_dialog::render(&folder.join("detail.bmp"))?;
+        crate::reminder_dialog::render(&folder.join("reminder.bmp"), false)?;
+        crate::reminder_dialog::render(&folder.join("reminder-invalid.bmp"), true)?;
+    }
     let temp_root = std::env::temp_dir();
     let fixture = temp_root.join(format!(
         "dynamicbar-render-{}-{}",
@@ -168,6 +187,9 @@ pub fn render(folder: &Path) -> Result<()> {
                     "notices-filled",
                     "notices-reading",
                     "system",
+                    "system-weather",
+                    "compact-notice-arrival",
+                    "compact-notice-rest",
                     "music-warm",
                     "music-color-discreet",
                     "music-color-wide",
@@ -252,7 +274,15 @@ pub fn render(folder: &Path) -> Result<()> {
                     "compact-pomodoro-long-break-idle",
                     "compact-pomodoro-ready-idle",
                 ] {
+                    if selected.is_some_and(|scenes| !scenes.contains(&scene)) {
+                        continue;
+                    }
                     let mut data = data.clone();
+                    renderer.set_notice_attention(if scene == "compact-notice-arrival" {
+                        1.0
+                    } else {
+                        0.0
+                    });
                     use crate::panel::View;
                     let view = if scene.starts_with("shelf") {
                         View::Shelf
@@ -262,7 +292,7 @@ pub fn render(folder: &Path) -> Result<()> {
                         View::Copies
                     } else if scene.starts_with("notices-") {
                         View::Notices
-                    } else if scene == "system" {
+                    } else if scene.starts_with("system") {
                         View::System
                     } else {
                         View::Music
@@ -354,7 +384,7 @@ pub fn render(folder: &Path) -> Result<()> {
                     if matches!(scene, "music-muted" | "compact-volume-muted") {
                         data.muted = Some(true);
                     }
-                    if scene == "music-empty" || scene.ends_with("idle") {
+                    if scene == "music-empty" || scene == "system" || scene.ends_with("idle") {
                         data.track = None;
                     }
                     let line = if scene == "music-long" {
@@ -535,7 +565,8 @@ pub fn render(folder: &Path) -> Result<()> {
                         false,
                     );
                     let activity =
-                        dynamicbar_native_preview::activity::caption(timer, pending, timer_now);
+                        dynamicbar_native_preview::activity::caption(timer, pending, timer_now)
+                            .or_else(|| Some("Inicio · 19:24".to_owned()));
                     controls.sync_activity(activity.as_deref(), !compact && view == View::Music);
                     shelf.visibility_for(!compact, true, view == View::Shelf);
                     shelf.select_view(view);
@@ -588,29 +619,39 @@ pub fn render(folder: &Path) -> Result<()> {
                         } else {
                             (scene == "compact-quiet-timer").then(|| "Tiempo cumplido".to_owned())
                         };
-                    renderer.set_notice_logo(if scene == "compact-notice-logo" {
-                        let mut pixels = vec![0u8; 128 * 128 * 4];
-                        for y in 56usize..72 {
-                            for x in 56usize..72 {
-                                let distance =
-                                    ((x as f32 - 63.5).powi(2) + (y as f32 - 63.5).powi(2)).sqrt();
-                                if (3.0..7.5).contains(&distance) {
-                                    pixels[(y * 128 + x) * 4..(y * 128 + x) * 4 + 4]
-                                        .copy_from_slice(&[235, 241, 244, 255]);
+                    renderer.set_notice_logo(
+                        if matches!(
+                            scene,
+                            "compact-notice-logo"
+                                | "compact-notice-arrival"
+                                | "compact-notice-rest"
+                        ) {
+                            let mut pixels = vec![0u8; 128 * 128 * 4];
+                            for y in 56usize..72 {
+                                for x in 56usize..72 {
+                                    let distance = ((x as f32 - 63.5).powi(2)
+                                        + (y as f32 - 63.5).powi(2))
+                                    .sqrt();
+                                    if (3.0..7.5).contains(&distance) {
+                                        pixels[(y * 128 + x) * 4..(y * 128 + x) * 4 + 4]
+                                            .copy_from_slice(&[235, 241, 244, 255]);
+                                    }
                                 }
                             }
-                        }
-                        let (side, pixels) =
-                            dynamicbar_native_preview::visual::notification_icon(128, 128, &pixels)
+                            let (side, pixels) =
+                                dynamicbar_native_preview::visual::notification_icon(
+                                    128, 128, &pixels,
+                                )
                                 .unwrap();
-                        Some(Arc::new(Cover {
-                            width: side,
-                            height: side,
-                            pixels,
-                        }))
-                    } else {
-                        None
-                    });
+                            Some(Arc::new(Cover {
+                                width: side,
+                                height: side,
+                                pixels,
+                            }))
+                        } else {
+                            None
+                        },
+                    );
                     let surface = renderer.paint(Frame {
                         view,
                         time: timer,
@@ -632,7 +673,9 @@ pub fn render(folder: &Path) -> Result<()> {
                             "compact-notice-private" => {
                                 Some(("Correo de ejemplo", "Nueva notificación"))
                             }
-                            "compact-notice-logo" => {
+                            "compact-notice-logo"
+                            | "compact-notice-arrival"
+                            | "compact-notice-rest" => {
                                 Some(("App de ejemplo", "Icono con márgenes transparentes"))
                             }
                             "compact-notice-title" => {

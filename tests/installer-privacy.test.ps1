@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 . "$PSScriptRoot\..\updates\core.ps1"
 $root=Join-Path ([IO.Path]::GetTempPath()) ('dynamicbar-privacy-test-'+[guid]::NewGuid().ToString('N'))
 $checks=0
@@ -47,6 +47,26 @@ try {
                 Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($initial.Path)) -ceq [Convert]::ToBase64String($original)) 'Rollback changed preference bytes with tint coverage'
             }
         }
+    }
+    foreach ($step in 0..8) {
+        foreach ($enabled in @($false,$true)) {
+            $original=[Text.Encoding]::ASCII.GetBytes('DBPREFS4')+[byte]3+[byte]112+[byte]63+[byte]$step
+            [IO.File]::WriteAllBytes($initial.Path,$original)
+            $snapshot=Set-LyricsPreference $root $enabled
+            $written=[IO.File]::ReadAllBytes($initial.Path)
+            Assert ($written.Length -eq 12 -and $written[7] -eq 52 -and $written[11] -eq $step) 'Installer lost custom bar size'
+            Assert ($written[10] -eq (62 -bor [byte]$enabled)) 'Installer changed privacy or tint flags in stepped preferences'
+            Restore-LyricsPreference $snapshot
+            Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($initial.Path)) -ceq [Convert]::ToBase64String($original)) 'Rollback changed custom size preferences'
+        }
+    }
+    foreach ($badStep in @(9,255)) {
+        $original=[Text.Encoding]::ASCII.GetBytes('DBPREFS4')+[byte]3+[byte]0+[byte]1+[byte]$badStep
+        [IO.File]::WriteAllBytes($initial.Path,$original)
+        $failed=$false
+        try {Set-LyricsPreference $root $true | Out-Null} catch {$failed=$true}
+        Assert $failed 'Invalid bar size was accepted'
+        Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($initial.Path)) -ceq [Convert]::ToBase64String($original)) 'Invalid size preferences were overwritten'
     }
     foreach ($reserved in @(64,128,255)) {
         $original=[Text.Encoding]::ASCII.GetBytes('DBPREFS3')+[byte]3+[byte]0+[byte]$reserved

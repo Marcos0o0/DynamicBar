@@ -605,6 +605,7 @@ pub struct Renderer {
     weather: Option<dynamicbar_native_preview::weather::Reading>,
     notice_logo: Option<(Arc<Cover>, ID2D1Bitmap)>,
     corner_rounding: u8,
+    notice_attention: f32,
     compact_motion: bool,
     compact_line: std::cell::RefCell<Option<CompactLine>>,
     mixer: bool,
@@ -750,6 +751,13 @@ impl Renderer {
     }
     pub fn set_corner_rounding(&mut self, value: u8) {
         self.corner_rounding = value.min(3);
+    }
+    pub fn set_notice_attention(&mut self, value: f32) {
+        self.notice_attention = if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
     }
     pub fn set_compact_motion(&mut self, enabled: bool) {
         self.compact_motion = enabled;
@@ -925,6 +933,7 @@ impl Renderer {
             )?;
             Ok(Self {
                 corner_rounding: 0,
+                notice_attention: 0.0,
                 bell_shape,
                 weather: None,
                 notice_logo: None,
@@ -1408,10 +1417,10 @@ impl Renderer {
 
     fn compact_side(&self, frame: &Frame<'_>, width: f32, height: f32) {
         let center = width / 2.0;
-        if frame.data.track.is_some() {
+        if frame.notification_preview.is_some() {
+            self.notice_icon(center - 16.0, 18.0 - self.notice_attention * 3.0, 32.0);
+        } else if frame.data.track.is_some() {
             self.art(center - 20.0, 14.0, 40.0, frame.demo);
-        } else if frame.notification_preview.is_some() {
-            self.notice_icon(center - 16.0, 18.0, 32.0);
         }
         if frame.notification_count == 0 {
             self.bell(center, height - 28.0, 18.0, false);
@@ -1442,8 +1451,13 @@ impl Renderer {
             return;
         }
         if let Some((app, title)) = frame.notification_preview {
-            self.notice_icon(27.0, 6.0, 28.0);
-            self.text(app, rect(63.0, 2.0, width - 64.0, 20.0), &self.small, MUTED);
+            self.notice_icon(27.0, 6.0 - self.notice_attention * 3.0, 28.0);
+            self.text(
+                &format!("{app} · Nueva"),
+                rect(63.0, 2.0, width - 64.0, 20.0),
+                &self.small,
+                MUTED,
+            );
             self.text(
                 title,
                 rect(63.0, 19.0, width - 64.0, 38.0),
@@ -1562,12 +1576,31 @@ impl Renderer {
         }
         if let Some(track) = &frame.data.track {
             self.art(27.0, 7.0, 26.0, frame.demo);
-            let right = width
-                - if frame.notification_count > 0 {
-                    100.0
-                } else {
-                    64.0
-                };
+            unsafe {
+                self.brush(BACK, 0.95);
+                self.canvas
+                    .FillRoundedRectangle(&rounded(rect(44.0, 23.0, 58.0, 38.0), 5.0), &self.brush);
+            }
+            self.play_state(51.0, 30.5, track.playing);
+            let (clock_left, clock_right) = dynamicbar_native_preview::activity::clock_bounds(
+                width.round() as i32,
+                frame.notification_count > 0,
+            );
+            let right = clock_left as f32 - 8.0;
+            let clock = rounded(
+                rect(clock_left as f32 - 2.0, 7.0, clock_right as f32 + 2.0, 33.0),
+                9.0,
+            );
+            unsafe {
+                self.brush(0xffffff, 0.07);
+                self.canvas.FillRoundedRectangle(&clock, &self.brush);
+            }
+            self.text(
+                frame.clock,
+                rect(clock_left as f32, 6.0, clock_right as f32, 34.0),
+                &self.centered_small,
+                INK,
+            );
             if let Some(line) = frame.lyric_line {
                 self.compact_lyric(track.generation, line, rect(63.0, 4.0, right, 35.0));
             } else {
@@ -1577,20 +1610,6 @@ impl Renderer {
                     rect(63.0, 19.0, right, 36.0),
                     &self.small,
                     MUTED,
-                );
-            }
-            if frame.concentration {
-                self.moon(width - 47.0, 20.0);
-            } else {
-                self.play_state(
-                    width
-                        - if frame.notification_count > 0 {
-                            79.0
-                        } else {
-                            47.0
-                        },
-                    20.0,
-                    track.playing,
                 );
             }
             if height > 62.0 {
@@ -1809,49 +1828,95 @@ impl Renderer {
             }
             View::System => {
                 self.text(
-                    "Equipo",
-                    rect(40.0, 76.0, width - 28.0, 104.0),
-                    &self.heading,
+                    frame.clock,
+                    rect(40.0, 76.0, split - 16.0, 130.0),
+                    &self.time_heading,
                     INK,
                 );
                 self.text(
-                    "Uso del sistema · se actualiza mientras lo ves",
-                    rect(40.0, 108.0, width - 28.0, 132.0),
-                    &self.small,
+                    "Ahora",
+                    rect(40.0, 132.0, split - 16.0, 154.0),
+                    &self.centered_small,
                     MUTED,
                 );
-                let cpu = frame
-                    .system
-                    .and_then(|sample| sample.cpu_percent)
-                    .map_or_else(|| "Midiendo…".to_owned(), |value| format!("{value:.0} %"));
+                if let Some(weather) = self.weather {
+                    self.weather_icon(weather, (right + width - 40.0) / 2.0 - 40.0, 100.0);
+                    self.text(
+                        &weather.label(),
+                        rect(right + 16.0, 77.0, width - 24.0, 124.0),
+                        &self.time_heading,
+                        INK,
+                    );
+                    self.text(
+                        "Clima",
+                        rect(right, 132.0, width - 40.0, 154.0),
+                        &self.centered_small,
+                        MUTED,
+                    );
+                } else {
+                    self.text(
+                        "Clima",
+                        rect(right, 86.0, width - 40.0, 115.0),
+                        &self.heading,
+                        INK,
+                    );
+                    self.text(
+                        "Configúralo en Ajustes",
+                        rect(right, 124.0, width - 40.0, 150.0),
+                        &self.centered_small,
+                        MUTED,
+                    );
+                }
+                self.rule(40.0, 166.0, width - 40.0, 1.0, DIM);
+                let cpu = frame.system.and_then(|sample| sample.cpu_percent);
                 self.text(
                     "CPU",
-                    rect(40.0, 158.0, split - 16.0, 182.0),
-                    &self.label,
+                    rect(40.0, 181.0, split - 16.0, 205.0),
+                    &self.centered_label,
                     MUTED,
                 );
                 self.text(
-                    &cpu,
-                    rect(40.0, 192.0, split - 16.0, 234.0),
+                    &cpu.map_or_else(|| "Midiendo…".to_owned(), |value| format!("{value:.0} %")),
+                    rect(40.0, 210.0, split - 16.0, 253.0),
                     &self.time_heading,
                     INK,
                 );
                 self.text(
                     "Memoria RAM",
-                    rect(right, 158.0, width - 28.0, 182.0),
-                    &self.label,
+                    rect(right, 181.0, width - 40.0, 205.0),
+                    &self.centered_label,
                     MUTED,
                 );
-                let memory = frame.system.map_or_else(
-                    || "Midiendo…".to_owned(),
-                    |sample| format!("{} %", sample.memory_percent),
-                );
                 self.text(
-                    &memory,
-                    rect(right, 192.0, width - 28.0, 234.0),
+                    &frame.system.map_or_else(
+                        || "Midiendo…".to_owned(),
+                        |sample| format!("{} %", sample.memory_percent),
+                    ),
+                    rect(right, 210.0, width - 40.0, 253.0),
                     &self.time_heading,
                     INK,
                 );
+                for (left, end, ratio) in [
+                    (40.0, split - 16.0, cpu.unwrap_or(0.0) / 100.0),
+                    (
+                        right,
+                        width - 40.0,
+                        frame
+                            .system
+                            .map_or(0.0, |sample| sample.memory_percent as f32 / 100.0),
+                    ),
+                ] {
+                    self.rule(left, 265.0, end, 3.0, DIM);
+                    if ratio > 0.0 {
+                        self.rule(
+                            left,
+                            265.0,
+                            left + (end - left) * ratio.clamp(0.0, 1.0),
+                            3.0,
+                            INK,
+                        );
+                    }
+                }
                 if let Some(sample) = frame.system {
                     self.text(
                         &format!(
@@ -1859,14 +1924,18 @@ impl Renderer {
                             sample.memory_used_bytes as f64 / 1073741824.0,
                             sample.memory_total_bytes as f64 / 1073741824.0
                         ),
-                        rect(right, 246.0, width - 28.0, 274.0),
-                        &self.small,
+                        rect(right, 279.0, width - 40.0, 303.0),
+                        &self.centered_small,
                         MUTED,
                     );
                 }
                 self.text(
-                    "CPU y RAM · Windows",
-                    rect(40.0, 304.0, width - 250.0, 328.0),
+                    if frame.data.track.as_ref().is_some_and(|t| t.playing) {
+                        "Tu música sigue sonando · abre Música cuando quieras"
+                    } else {
+                        "CPU y RAM del equipo · en directo mientras ves Inicio"
+                    },
+                    rect(40.0, 310.0, width - 40.0, 332.0),
                     &self.small,
                     MUTED,
                 );
@@ -1957,32 +2026,6 @@ impl Renderer {
                 }
             }
             return;
-        }
-        let source = frame
-            .data
-            .preferred_source
-            .as_ref()
-            .map(|source| {
-                if frame.data.sources.iter().any(|live| live.id == source.id) {
-                    source.label.clone()
-                } else {
-                    format!("No disponible · {}", source.label)
-                }
-            })
-            .unwrap_or_else(|| {
-                if frame.demo {
-                    "Demostración".into()
-                } else {
-                    "Automático · Windows".into()
-                }
-            });
-        if frame.countdown_label.is_none() && frame.reminder_count == 0 {
-            self.text(
-                &source,
-                rect(40.0, 311.0, width / 2.0 - 84.0, 331.0),
-                &self.small,
-                MUTED,
-            );
         }
         self.art(40.0, 64.0, 128.0, frame.demo && frame.data.track.is_some());
         if let Some(track) = &frame.data.track {
@@ -2188,7 +2231,9 @@ impl Renderer {
     fn lower_light(&self, outline: &ID2D1PathGeometry, width: f32, height: f32, media: bool) {
         if let Some(rim) = &self.rim {
             unsafe {
-                rim.SetOpacity(if media { 1.0 } else { 0.65 });
+                rim.SetOpacity(
+                    ((if media { 1.0_f32 } else { 0.65 }) + self.notice_attention * 0.35).min(1.0),
+                );
                 rim.SetCenter(windows_numerics::Vector2 {
                     X: match self.dock {
                         Dock::Top => {
@@ -2211,14 +2256,14 @@ impl Renderer {
                 } else if width > 177.0 {
                     36.0
                 } else {
-                    14.0
+                    14.0 + self.notice_attention * 18.0
                 });
                 rim.SetRadiusY(if self.dock != Dock::Top {
                     height * 0.65
                 } else if height > 177.0 {
                     36.0
                 } else {
-                    14.0
+                    14.0 + self.notice_attention * 18.0
                 });
                 self.canvas.FillGeometry(outline, rim, None);
             }
