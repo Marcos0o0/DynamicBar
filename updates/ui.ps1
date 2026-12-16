@@ -13,6 +13,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Net.Http, Sy
 [Windows.Forms.Application]::EnableVisualStyles()
 $script:busy = $false
 $script:cancelled = $false
+$script:installed = $false
 $script:release = $null
 $script:verifiedKey = $null
 $base = 'https://dynamicbar-updates.marcos-godoy00001.workers.dev/'
@@ -91,6 +92,28 @@ function Fetch([string]$name, [string]$key, [long]$limit, [string]$destination =
         }
     }
 }
+function Set-UpdateProgress([bool]$indeterminate) {
+    $bar=Get-Variable -Name progress -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $bar -and $bar.PSObject.Properties['Style']) {
+        $bar.Style=if ($indeterminate) {'Marquee'} else {'Continuous'}
+        if ($bar.PSObject.Properties['MarqueeAnimationSpeed']) {$bar.MarqueeAnimationSpeed=if ($indeterminate) {30} else {0}}
+    }
+}
+function Set-UpdateStage([string]$message,[bool]$indeterminate=$true) {
+    $status.Text=$message
+    Set-UpdateProgress $indeterminate
+}
+function Set-DisplayedVersion([string]$version) {
+    $label=Get-Variable -Name versionLabel -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $label) {$label.Text="Version actual: $version - Windows x64"}
+}
+function Set-UpdateFailure([string]$message) {
+    Set-UpdateProgress $false
+    $bar=Get-Variable -Name progress -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $bar) {$bar.Value=0}
+    $status.Text=$message
+    if ($action.PSObject.Properties['Text']) {$action.Text=if ($Mode -eq 'Install') {'Reintentar instalacion'} else {'Reintentar actualizacion'}}
+}
 function Set-Busy([bool]$value) {
     $script:busy = $value
     $script:cancelled = $false
@@ -102,6 +125,12 @@ function Set-Busy([bool]$value) {
         $startupChoice.Enabled = !$value -and $startupState.CanChange
     }
     $close.Text = if ($value) { 'Cancelar' } else { 'Cerrar' }
+    if ($value -and $action.PSObject.Properties['Text']) { $action.Text=if ($Mode -eq 'Install') {'Instalar'} else {'Actualizar y reiniciar'} }
+    if (!$value) {
+        Set-UpdateProgress $false
+        $bar=Get-Variable -Name progress -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -ne $bar) {$bar.Value=if ($script:installed) {100} else {0}}
+    }
 }
 function Find-Update {
     if ($script:busy) { return }
@@ -110,12 +139,13 @@ function Find-Update {
     try {
         $key = $keyBox.Text.Trim()
         if ($key.Length -lt 32 -or $key.Length -gt 512 -or $key -match '[\r\n]') { throw 'Introduce la clave de la beta para buscar actualizaciones.' }
-        $status.Text = 'Buscando una version nueva...'; $progress.Value = 0
+        Set-UpdateStage 'Buscando una version nueva...'; $progress.Value = 0
         $effectiveVersion = $CurrentVersion
         if ([IO.File]::Exists($target)) {
             $installedVersion = Read-AppVersion $target
             if (Test-NewerVersion $installedVersion $effectiveVersion) { $effectiveVersion = $installedVersion }
         }
+        Set-DisplayedVersion $effectiveVersion
         $release = Read-Release (Fetch 'native/latest.json' $key 16384)
         Save-Key $key
         $script:verifiedKey = $key
@@ -158,7 +188,7 @@ function Validate-App([string]$path, [string]$expectedVersion = '') {
     $diagnostic = New-AppDiagnostic $path
     try {
     $path = $diagnostic.Path
-    $status.Text = 'Comprobando la nueva app antes de instalar... Puede tardar unos minutos; puedes cancelar.'
+    Set-UpdateStage 'Comprobando la nueva app... Puede tardar unos minutos; puedes cancelar.'
     $info = [Diagnostics.ProcessStartInfo]::new($path, '--self-check')
     $info.UseShellExecute = $false; $info.CreateNoWindow = $true
     $process = [Diagnostics.Process]::Start($info)
@@ -182,6 +212,7 @@ function Validate-App([string]$path, [string]$expectedVersion = '') {
     } finally { Remove-AppDiagnostic $diagnostic }
 }
 function Wait-AppExit {
+    Set-UpdateStage 'Cerrando Nunvi para actualizar...'
     Assert-UpdateActive
     # A dedicated registered message closes only the non-demo Nunvi root.
     [NativeUpdateExit]::Request()
@@ -217,6 +248,7 @@ function Confirm-AppInstall {
 }
 function Install-App([string]$payload, $release) {
     Assert-UpdateActive
+    Set-UpdateStage 'Verificando la descarga...'
     if (!(Test-Payload $payload $release)) { throw 'La descarga no coincide con su huella. La app anterior se conserva.' }
     Assert-CompatiblePackageIdentity $payload $target
     if ([IO.File]::Exists($target) -and (Test-NewerVersion (Read-AppVersion $target) $release.version)) {
@@ -239,6 +271,7 @@ function Install-App([string]$payload, $release) {
         }
     }
     [IO.Directory]::CreateDirectory($installDir) | Out-Null
+    Set-UpdateStage "Instalando Nunvi $($release.version)..."
     Install-Payload $payload $target $release
     try {
         if ($Mode -eq 'Install') {
@@ -252,6 +285,7 @@ function Install-App([string]$payload, $release) {
             }
         }
         Set-AppShortcut ([Environment]::GetFolderPath('Programs')) $target $installDir
+        Set-UpdateStage "Iniciando Nunvi $($release.version)..."
         Start-Process -FilePath $target -WorkingDirectory $installDir | Out-Null
     } catch {
         $recoveryErrors=@()
@@ -273,7 +307,8 @@ function Install-App([string]$payload, $release) {
         throw 'La instalacion fallo. Se recuperaron la app y los ajustes anteriores.'
     }
     $script:release = $null
-    $status.Text = "Nunvi $($release.version) instalado. Ya puedes usar el acceso de Inicio."
+    Set-DisplayedVersion $release.version
+    $status.Text = "Actualizacion completada: Nunvi $($release.version). Puedes cerrar esta ventana."
     $action.Enabled = $false
     $script:installed = $true
 }
@@ -452,10 +487,12 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
             } else {
                 if (!$script:release -or !$script:verifiedKey) { throw 'Busca primero una version nueva.' }
                 $download = Join-Path $stateDir ('download-' + [guid]::NewGuid() + '.exe')
+                Set-UpdateStage "Descargando Nunvi $($script:release.version)..." $false
+                $progress.Value=0
                 Fetch ('native/' + $script:release.file) $script:verifiedKey $script:release.size $download
                 Install-App $download $script:release
             }
-        } catch { $status.Text = $_.Exception.Message }
+        } catch { Set-UpdateFailure $_.Exception.Message }
         finally {
             Complete-UpdateAction $download
         }

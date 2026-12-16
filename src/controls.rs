@@ -74,6 +74,7 @@ pub struct Controls {
     volume_label: HWND,
     music_mute: HWND,
     home_weather: HWND,
+    weather_name: std::cell::RefCell<String>,
     pub volume: HWND,
     pub home_volume: HWND,
     home_buttons: [HWND; 4],
@@ -448,9 +449,9 @@ impl Controls {
         place(
             self.home_weather,
             width / 2 + px(14),
-            111,
+            109,
             width / 2 - px(54),
-            22,
+            24,
         );
         place(self.volume, width - px(140), 306, px(78), 30);
         place(self.scratch, px(226), 72, width - px(266), 180);
@@ -670,10 +671,25 @@ impl Controls {
     pub fn sync_weather(&self, city: Option<&str>) {
         let caption = city.map_or_else(
             || "Configurar clima".to_owned(),
-            |city| format!("{city} · Cambiar zona"),
+            |city| {
+                format!(
+                    "{} · Cambiar zona",
+                    dynamicbar_native_preview::weather::short_city(city)
+                )
+            },
         );
         let text: Vec<_> = caption.encode_utf16().chain(Some(0)).collect();
         set_caption(self.home_weather, PCWSTR(text.as_ptr()));
+        let full = city.map_or_else(
+            || "Configurar clima".to_owned(),
+            |city| format!("Clima para {city}. Cambiar zona"),
+        );
+        if *self.weather_name.borrow() != full {
+            if let Ok(parent) = unsafe { GetParent(self.home_weather) } {
+                let _ = crate::dialog_theme::accessible_name(parent, HOME_WEATHER as i32, &full);
+            }
+            *self.weather_name.borrow_mut() = full;
+        }
     }
     pub fn home_volume_value(&self) -> u8 {
         unsafe {

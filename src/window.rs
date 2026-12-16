@@ -2078,6 +2078,8 @@ impl App {
     fn clock(&mut self) {
         let now = unsafe { GetLocalTime() };
         self.clock = format!("{:02}:{:02}", now.wHour, now.wMinute);
+        self.renderer
+            .set_home_date(dynamicbar_native_preview::calendar::date_label(now));
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CLOCK_TIMER);
             if !self.fullscreen_hidden {

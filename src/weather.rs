@@ -4,6 +4,12 @@ use std::{
     path::Path,
 };
 
+/// Keep the locality readable; the complete configured zone remains available in Settings.
+pub fn short_city(city: &str) -> &str {
+    let first = city.split(['·', ',']).next().unwrap_or(city).trim();
+    if first.is_empty() { city.trim() } else { first }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub enabled: bool,
@@ -202,5 +208,19 @@ mod tests {
         assert!(Reading::new(20.0, 3.5, 1.0, now as f64, now).is_none());
         assert!(Reading::new(20.0, 3.0, 2.0, now as f64, now).is_none());
         assert!(Reading::new(20.0, 3.0, 1.0, (now + 601) as f64, now).is_none());
+    }
+}
+
+#[cfg(test)]
+mod city_label_tests {
+    #[test]
+    fn regional_suffixes_do_not_hide_the_change_zone_action() {
+        for (full, short) in [
+            ("Temuco · Región de la Araucanía · Chile", "Temuco"),
+            ("Santiago, Región Metropolitana, Chile", "Santiago"),
+            ("  Viña del Mar  ", "Viña del Mar"),
+        ] {
+            assert_eq!(super::short_city(full), short);
+        }
     }
 }

@@ -615,6 +615,7 @@ pub struct Renderer {
     compact_line: std::cell::RefCell<Option<CompactLine>>,
     mixer: bool,
     music_volume: Option<u8>,
+    home_date: String,
     dock: Dock,
     update_available: Option<String>,
     update_notice: bool,
@@ -682,6 +683,9 @@ pub struct Frame<'a> {
 }
 
 impl Renderer {
+    pub fn set_home_date(&mut self, date: String) {
+        self.home_date = date;
+    }
     pub fn set_music_volume(&mut self, value: Option<u8>) {
         self.music_volume = value;
     }
@@ -950,6 +954,7 @@ impl Renderer {
                 compact_line: Default::default(),
                 mixer: false,
                 music_volume: None,
+                home_date: dynamicbar_native_preview::calendar::today_label(),
                 dock: Dock::Top,
                 update_available: None,
                 update_notice: false,
@@ -1785,6 +1790,52 @@ impl Renderer {
         }
     }
 
+    fn resource_icon(&self, x: f32, y: f32, memory: bool) {
+        self.brush(MUTED, 1.0);
+        unsafe {
+            let line = |x1, y1, x2, y2| {
+                self.canvas.DrawLine(
+                    windows_numerics::Vector2 {
+                        X: x + x1,
+                        Y: y + y1,
+                    },
+                    windows_numerics::Vector2 {
+                        X: x + x2,
+                        Y: y + y2,
+                    },
+                    &self.brush,
+                    1.4,
+                    None,
+                )
+            };
+            let bounds = if memory {
+                rect(x - 8.0, y - 4.0, x + 8.0, y + 4.0)
+            } else {
+                rect(x - 5.0, y - 5.0, x + 5.0, y + 5.0)
+            };
+            self.canvas
+                .DrawRoundedRectangle(&rounded(bounds, 1.5), &self.brush, 1.4, None);
+            if memory {
+                for offset in [-4.0, 0.0, 4.0] {
+                    line(offset, -1.5, offset, 1.5);
+                    line(offset, 4.0, offset, 7.0);
+                }
+            } else {
+                self.canvas.DrawRectangle(
+                    &rect(x - 2.0, y - 2.0, x + 2.0, y + 2.0),
+                    &self.brush,
+                    1.2,
+                    None,
+                );
+                for offset in [-3.0, 3.0] {
+                    line(offset, -8.0, offset, -5.0);
+                    line(offset, 5.0, offset, 8.0);
+                    line(-8.0, offset, -5.0, offset);
+                    line(5.0, offset, 8.0, offset);
+                }
+            }
+        }
+    }
     fn weather_icon(&self, weather: dynamicbar_native_preview::weather::Reading, x: f32, y: f32) {
         if weather.code <= 1 {
             if !weather.day {
@@ -1903,15 +1954,21 @@ impl Renderer {
             View::System => {
                 self.text(
                     frame.clock,
-                    rect(40.0, 72.0, split - 16.0, 122.0),
+                    rect(40.0, 64.0, split - 16.0, 108.0),
                     &self.time_heading,
                     INK,
                 );
+                self.text(
+                    &self.home_date,
+                    rect(40.0, 110.0, split - 16.0, 132.0),
+                    &self.centered_small,
+                    MUTED,
+                );
                 if let Some(weather) = self.weather {
-                    self.weather_icon(weather, (right + width - 40.0) / 2.0 - 40.0, 91.0);
+                    self.weather_icon(weather, (right + width - 40.0) / 2.0 - 40.0, 86.0);
                     self.text(
                         &weather.label(),
-                        rect(right + 16.0, 67.0, width - 24.0, 114.0),
+                        rect(right + 16.0, 64.0, width - 24.0, 108.0),
                         &self.time_heading,
                         INK,
                     );
@@ -1923,13 +1980,13 @@ impl Renderer {
                         MUTED,
                     );
                 }
-                self.rule(40.0, 133.0, width - 40.0, 1.0, DIM);
+
                 let cpu = frame.system.and_then(|sample| sample.cpu_percent);
                 for (left, end, name, value, ratio) in [
                     (
                         40.0,
                         split - 16.0,
-                        "CPU",
+                        "Procesador",
                         cpu.map_or_else(|| "—".into(), |v| format!("{v:.0} %")),
                         cpu.unwrap_or(0.0) / 100.0,
                     ),
@@ -1945,9 +2002,10 @@ impl Renderer {
                             .map_or(0.0, |v| v.memory_percent as f32 / 100.0),
                     ),
                 ] {
+                    self.resource_icon(left + 8.0, 159.0, name == "Memoria RAM");
                     self.text(
                         name,
-                        rect(left, 146.0, end - 70.0, 172.0),
+                        rect(left + 24.0, 146.0, end - 70.0, 172.0),
                         &self.label,
                         MUTED,
                     );
@@ -1975,7 +2033,7 @@ impl Renderer {
                             sample.memory_used_bytes as f64 / 1073741824.0,
                             sample.memory_total_bytes as f64 / 1073741824.0
                         ),
-                        rect(right, 188.0, width - 40.0, 207.0),
+                        rect(right + 24.0, 188.0, width - 40.0, 207.0),
                         &self.small,
                         MUTED,
                     );

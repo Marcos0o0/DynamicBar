@@ -2,7 +2,9 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Beta **0.4.28** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Beta **0.4.29** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+
+0.4.29 da más espacio a Inicio: elimina el separador pegado a la ciudad, abrevia la ubicación sin cambiar la zona guardada y añade fecha e iconos de procesador/memoria. El actualizador distingue descarga, verificación, instalación e inicio; muestra la versión instalada al completar y permite reintentar los errores sin quedarse al 100 %.
 
 0.4.28 verifica las descargas mediante SHA-256 de .NET, sin depender de Get-FileHash. La comprobación nativa previa dispone de hasta tres minutos y sigue siendo cancelable. Si falla, conserva la instalación anterior.
 

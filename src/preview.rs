@@ -294,6 +294,7 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                     if selected.is_some_and(|scenes| !scenes.contains(&scene)) {
                         continue;
                     }
+                    renderer.set_home_date("Miércoles, 16 dic".into());
                     let mut data = data.clone();
                     if scene == "system-muted" {
                         data.muted = Some(true);
@@ -607,7 +608,10 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                     };
                     controls.sync_activity(activity.as_deref(), !compact && view == View::Music);
                     controls.sync_home(&data, !compact && view == View::System);
-                    controls.sync_weather((scene == "system-weather").then_some("Temuco"));
+                    controls.sync_weather(
+                        (scene == "system-weather")
+                            .then_some("Temuco · Región de la Araucanía · Chile"),
+                    );
                     shelf.visibility_for(!compact, true, view == View::Shelf);
                     shelf.select_view(view);
                     controls.select_view(view);

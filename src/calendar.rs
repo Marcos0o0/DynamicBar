@@ -1,7 +1,35 @@
 use windows::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
-    System::Time::*,
+    System::{SystemInformation::GetLocalTime, Time::*},
 };
+pub fn date_label(local: SYSTEMTIME) -> String {
+    let days = [
+        "Domingo",
+        "Lunes",
+        "Martes",
+        "Miércoles",
+        "Jueves",
+        "Viernes",
+        "Sábado",
+    ];
+    let months = [
+        "ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic",
+    ];
+    match (
+        days.get(local.wDayOfWeek as usize),
+        local
+            .wMonth
+            .checked_sub(1)
+            .and_then(|m| months.get(m as usize)),
+    ) {
+        (Some(day), Some(month)) => format!("{day}, {} {month}", local.wDay),
+        _ => String::new(),
+    }
+}
+pub fn today_label() -> String {
+    date_label(unsafe { GetLocalTime() })
+}
+
 const EPOCH: u64 = 116_444_736_000_000_000;
 const TICKS: u64 = 10_000_000;
 
