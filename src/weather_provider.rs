@@ -238,7 +238,7 @@ pub fn configure(owner: HWND, profile: &Path) -> std::io::Result<()> {
             .create_new(true)
             .open(folder.join(name))?;
         file.write_all(b"\xef\xbb\xbf")?;
-        file.write_all(content.as_bytes())?;
+        file.write_all(content.trim_start_matches('\u{feff}').as_bytes())?;
     }
     let root = unsafe { GetAncestor(owner, GA_ROOTOWNER) };
     let powershell = std::env::var_os("SystemRoot")

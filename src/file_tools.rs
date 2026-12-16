@@ -62,7 +62,7 @@ pub fn launch(path: &Path, action: u32) -> io::Result<()> {
                 .create_new(true)
                 .open(helper.join(name))?;
             file.write_all(b"\xef\xbb\xbf")?;
-            file.write_all(content.as_bytes())?;
+            file.write_all(content.trim_start_matches('\u{feff}').as_bytes())?;
             file.sync_all()?;
         }
         let powershell = std::env::var_os("SystemRoot")

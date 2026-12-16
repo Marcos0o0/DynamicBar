@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Binary,[string]$ExpectedVersion='0.4.26')
+param([Parameter(Mandatory)][string]$Binary,[string]$ExpectedVersion='0.4.27')
 $ErrorActionPreference='Stop'
 $info=[Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath $Binary).Path)
 $checks=0

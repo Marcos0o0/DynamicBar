@@ -30,7 +30,7 @@ pub fn launch(startup: bool, owner: windows::Win32::Foundation::HWND) -> io::Res
                 .create_new(true)
                 .open(helper.join(name))?;
             file.write_all(b"\xef\xbb\xbf")?;
-            file.write_all(content.as_bytes())?;
+            file.write_all(content.trim_start_matches('\u{feff}').as_bytes())?;
             file.sync_all()?;
         }
         let executable = std::env::var_os("SystemRoot")

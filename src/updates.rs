@@ -34,7 +34,7 @@ fn write_script(path: &Path, contents: &str) -> io::Result<()> {
     let mut file = OpenOptions::new().create_new(true).write(true).open(path)?;
     // Windows PowerShell 5.1 needs a BOM for UTF-8 scripts.
     file.write_all(b"\xef\xbb\xbf")?;
-    file.write_all(contents.as_bytes())?;
+    file.write_all(contents.trim_start_matches('\u{feff}').as_bytes())?;
     file.sync_all()
 }
 
@@ -130,4 +130,52 @@ fn launch_mode(mode: &str, owner: windows::Win32::Foundation::HWND) -> io::Resul
         let _ = fs::remove_dir(helper);
     }
     result
+}
+
+#[cfg(test)]
+mod script_encoding_tests {
+    use super::*;
+    #[test]
+    fn extracted_helpers_have_exactly_one_utf8_marker_even_when_embedded_sources_have_one() {
+        let root = std::env::temp_dir().join(format!(
+            "nunvi-script-encoding-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        let result = (|| -> io::Result<()> {
+            for (name, source) in [
+                ("core.ps1", CORE),
+                ("ui.ps1", UI),
+                ("startup.ps1", STARTUP),
+                ("window.ps1", include_str!("../scripts/window.ps1")),
+                (
+                    "prefixed.ps1",
+                    "\u{feff}\u{feff}Set-StrictMode -Version Latest",
+                ),
+            ] {
+                let path = root.join(name);
+                write_script(&path, source)?;
+                let bytes = fs::read(path)?;
+                assert!(bytes.starts_with(b"\xef\xbb\xbf"));
+                assert!(
+                    !bytes[3..].starts_with(b"\xef\xbb\xbf"),
+                    "{name} must not have duplicate UTF-8 markers: Windows PowerShell treats the second as part of the command"
+                );
+                assert_eq!(
+                    std::str::from_utf8(&bytes[3..]).unwrap(),
+                    source.trim_start_matches('\u{feff}')
+                );
+            }
+            Ok(())
+        })();
+        for entry in fs::read_dir(&root).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        fs::remove_dir(root).unwrap();
+        result.unwrap();
+    }
 }

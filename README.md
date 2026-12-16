@@ -2,7 +2,9 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Beta **0.4.26** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Beta **0.4.27** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+
+0.4.27 corrige el arranque de los auxiliares PowerShell: se emite un único marcador UTF-8 incluso si el script incluido ya lo trae. Evita que el actualizador se cierre antes de mostrar su ventana. La misma normalización protege los auxiliares de controles, archivos y clima.
 
 0.4.26 corrige la doble pintura del deslizador de tamaño: solo se muestra el control personalizado y su pomo coincide con el área de arrastre. El estado aparece debajo, sin contador «5 de 9», y el botón se llama **Tamaño predeterminado**. Conserva los nueve pasos y Guardar/Cancelar.
 
