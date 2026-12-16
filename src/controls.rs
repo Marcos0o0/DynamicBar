@@ -2181,7 +2181,12 @@ pub fn draw_slider_on(item: &NMCUSTOMDRAW, background: Option<u32>) -> LRESULT {
             },
             dpi,
         );
-        let y = (client.top + client.bottom) / 2;
+        // The painted knob must share the native thumb's hit area.
+        let y = if stepped {
+            (thumb.top + thumb.bottom) / 2
+        } else {
+            (client.top + client.bottom) / 2
+        };
         let x = (thumb.left + thumb.right) / 2;
         let enabled = IsWindowEnabled(handle).as_bool();
         let saved = SaveDC(dc);

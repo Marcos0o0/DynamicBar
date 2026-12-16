@@ -2,7 +2,9 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Beta **0.4.25** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Beta **0.4.26** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+
+0.4.26 corrige la doble pintura del deslizador de tamaño: solo se muestra el control personalizado y su pomo coincide con el área de arrastre. El estado aparece debajo, sin contador «5 de 9», y el botón se llama **Tamaño predeterminado**. Conserva los nueve pasos y Guardar/Cancelar.
 
 La beta **0.4.25** del canal privado agrupa:
 
@@ -20,7 +22,7 @@ La guía F1 está actualizada. La prueba manual con reproductores, dispositivos 
 
 Novedades de la beta 0.4.23: **Inicio** reemplaza a Equipo y reúne reloj, clima y CPU/RAM del sistema. La apertura general elige Música si está reproduciendo e Inicio si está en pausa o no hay sesión; las secciones elegidas manualmente se conservan mientras se usan. El reloj compacto permite abrir Inicio sin cerrar el reproductor. La portada abre Música. Los avisos tienen un pulso finito dentro del contorno, respetando Reducir movimiento y concentración; Guardados se conserva.
 
-Ajustes/Apariencia ofrece nueve tamaños por pasos, una silueta que previsualiza el ancho y las esquinas, y Tamaño normal para restablecer solo esa elección. Guardar aplica y Cancelar conserva el estado anterior. Los tamaños nuevos amplían la barra y los paneles sin agrandar letras ni iconos.
+Ajustes/Apariencia ofrece nueve tamaños por pasos, una silueta que previsualiza el ancho y las esquinas, y Tamaño predeterminado para restablecer solo esa elección. Guardar aplica y Cancelar conserva el estado anterior. Los tamaños nuevos amplían la barra y los paneles sin agrandar letras ni iconos.
 
 **Notificaciones de otras apps:** recepción automática con permiso de Windows; al abrir la sección se solicita si falta. Se puede desactivar desde Ajustes → Copias y notificaciones. El EXE permite intentar la recepción sin identidad de paquete, como el puente de Electron; si no hay suscripción a eventos utiliza consulta cada tres segundos, solo mientras está activado. Windows puede denegar el acceso o no admitirlo en ese equipo; la recepción real sigue pendiente de prueba manual. La demo no lee notificaciones reales. El historial anterior se ignora y el contenido se muestra por defecto; puede ocultarse desde Ajustes.
 

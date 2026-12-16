@@ -7,7 +7,7 @@ pub const TEXT: &str = concat!(
     "Clic en la barra: abrir. Esc: replegar; en Guardados cancela primero la edición o búsqueda.\n",
     "Botón derecho y arrastre sobre el fondo de la barra: mover en ambos ejes. Esc cancela.\n",
     "Arrastrar junto a un borde lateral adapta la barra y abre hacia el interior. Retirarla del borde recupera el modo libre. Ajustes → Posición permite elegir arriba, borde izquierdo o derecho; se recuerda por monitor.\n",
-    "Ajustes: nueve tamaños por pasos, vista previa y botón Tamaño normal.\n",
+    "Ajustes: nueve tamaños por pasos, vista previa y botón Tamaño predeterminado.\n",
     "Ajustes: acento de carátula o fijo, mostrar/animar glow y reducir movimiento solo en Nunvi. Guardar aplica; Cancelar conserva.\n",
     "Controles o icono: Ocultar un rato. Abrir desde el icono o atajo la restaura antes.\n",
     "Tiempo y Copias están accesibles directamente en la cabecera. Clic fuera: replegar.\n\n",

@@ -364,20 +364,16 @@ fn size_label(hwnd: HWND) {
     unsafe {
         if let Ok(slider) = GetDlgItem(Some(hwnd), SIZE_SLIDER) {
             let step = (SendMessageW(slider, TBM_GETPOS, None, None).0 as u8).saturating_sub(1);
-            let text: Vec<_> = format!(
-                "{} de 9{}",
-                step + 1,
-                match step {
-                    0 => " · Mínimo",
-                    2 => " · Normal",
-                    8 => " · Máximo",
-                    _ => "",
-                }
-            )
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
-            let _ = SetDlgItemTextW(hwnd, SIZE_VALUE, PCWSTR(text.as_ptr()));
+            let label = match step {
+                0 => "Tamaño mínimo",
+                2 => "Predeterminado",
+                8 => "Tamaño máximo",
+                _ => "Personalizado",
+            };
+            let text: Vec<_> = label.encode_utf16().chain(Some(0)).collect();
+            if let Ok(value) = GetDlgItem(Some(hwnd), SIZE_VALUE) {
+                crate::controls::set_caption(value, PCWSTR(text.as_ptr()));
+            }
             if let Ok(reset) = GetDlgItem(Some(hwnd), SIZE_RESET) {
                 let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(
                     reset,
@@ -477,11 +473,15 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             && header.code == NM_CUSTOMDRAW
             && !crate::dialog_theme::high_contrast()
         {
-            return crate::controls::draw_slider_on(
+            let result = crate::controls::draw_slider_on(
                 unsafe { &*(l.0 as *const NMCUSTOMDRAW) },
                 Some(0x1c1d22),
             )
             .0;
+            unsafe {
+                SetWindowLongPtrW(hwnd, WINDOW_LONG_PTR_INDEX(DWLP_MSGRESULT as i32), result);
+            }
+            return 1;
         }
     }
     if message == WM_HSCROLL
@@ -892,39 +892,33 @@ fn template() -> Vec<u32> {
             [16, 66, 240, 28],
             "Tamaño de la barra",
         ),
-        (
-            SIZE_VALUE,
-            "STATIC",
-            0,
-            [266, 49, 108, 14],
-            "3 de 9 · Normal",
-        ),
+        (SIZE_VALUE, "STATIC", 0, [16, 95, 240, 12], "Predeterminado"),
         (
             SIZE_RESET,
             "BUTTON",
             WS_TABSTOP.0,
             [266, 68, 108, 22],
-            "Tamaño normal",
+            "Tamaño predeterminado",
         ),
         (
             CORNER_PREVIEW,
             "STATIC",
             SS_OWNERDRAW.0,
-            [16, 104, 72, 20],
+            [16, 112, 72, 20],
             "Vista previa del tamaño y las esquinas",
         ),
         (
             CORNERS,
             "BUTTON",
             WS_TABSTOP.0,
-            [98, 104, 130, 20],
+            [98, 112, 130, 20],
             "Esquinas: Suaves ▾",
         ),
         (
             ACCENT,
             "BUTTON",
             WS_TABSTOP.0,
-            [238, 104, 136, 20],
+            [238, 112, 136, 20],
             "Acento: Carátula ▾",
         ),
         (
@@ -1215,6 +1209,68 @@ pub fn check() -> Result<()> {
             SendMessageW(GetDlgItem(Some(hwnd), HOVER)?, BM_CLICK, None, None);
             let slider = GetDlgItem(Some(hwnd), SIZE_SLIDER)?;
             crate::dialog_theme::check_accessible_name(hwnd, SIZE_SLIDER, "Tamaño de la barra")?;
+            if !crate::dialog_theme::high_contrast() {
+                let mut client = RECT::default();
+                GetClientRect(slider, &mut client)?;
+                let surface = crate::draw::Surface::new(client.right, client.bottom)?;
+                let custom = NMCUSTOMDRAW {
+                    hdr: NMHDR {
+                        hwndFrom: slider,
+                        idFrom: SIZE_SLIDER as usize,
+                        code: NM_CUSTOMDRAW,
+                    },
+                    dwDrawStage: CDDS_PREPAINT,
+                    hdc: surface.dc,
+                    rc: client,
+                    ..Default::default()
+                };
+                let result = SendMessageW(
+                    hwnd,
+                    WM_NOTIFY,
+                    Some(WPARAM(SIZE_SLIDER as usize)),
+                    Some(LPARAM(&custom as *const NMCUSTOMDRAW as isize)),
+                );
+                assert_eq!(
+                    result.0, CDRF_SKIPDEFAULT as isize,
+                    "The dialog must skip the native trackbar paint; otherwise a second slider appears"
+                );
+            }
+            let mut thumb = RECT::default();
+            let mut channel = RECT::default();
+            SendMessageW(
+                slider,
+                TBM_GETTHUMBRECT,
+                None,
+                Some(LPARAM(&mut thumb as *mut RECT as isize)),
+            );
+            SendMessageW(
+                slider,
+                TBM_GETCHANNELRECT,
+                None,
+                Some(LPARAM(&mut channel as *mut RECT as isize)),
+            );
+            let point = |x: i32, y: i32| {
+                LPARAM((((y as u32 & 0xffff) << 16) | (x as u32 & 0xffff)) as isize)
+            };
+            let y = (thumb.top + thumb.bottom) / 2;
+            SendMessageW(
+                slider,
+                WM_LBUTTONDOWN,
+                Some(WPARAM(1)),
+                Some(point((thumb.left + thumb.right) / 2, y)),
+            );
+            SendMessageW(
+                slider,
+                WM_MOUSEMOVE,
+                Some(WPARAM(1)),
+                Some(point(channel.right, y)),
+            );
+            SendMessageW(slider, WM_LBUTTONUP, None, Some(point(channel.right, y)));
+            assert_eq!(
+                SendMessageW(slider, TBM_GETPOS, None, None).0,
+                9,
+                "Dragging the painted knob must change the real size control"
+            );
             assert_eq!(SendMessageW(slider, TBM_GETRANGEMIN, None, None).0, 1);
             assert_eq!(SendMessageW(slider, TBM_GETRANGEMAX, None, None).0, 9);
             assert_eq!(SendMessageW(slider, TBM_GETPAGESIZE, None, None).0, 1);

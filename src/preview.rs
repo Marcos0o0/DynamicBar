@@ -82,6 +82,8 @@ pub fn render(folder: &Path) -> Result<()> {
     render_scenes(folder, None)
 }
 pub fn render_home(folder: &Path) -> Result<()> {
+    std::fs::create_dir_all(folder)?;
+    crate::settings_dialog::render(&folder.join("settings.bmp"))?;
     render_scenes(
         folder,
         Some(&[
