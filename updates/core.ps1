@@ -227,10 +227,18 @@ function Restore-LyricsPreference($snapshot) {
 function Test-NewerVersion([string]$candidate, [string]$current) {
     return [version]$candidate -gt [version]$current
 }
+function Get-UpdateFileHash([string]$path) {
+    $stream=[IO.File]::OpenRead($path)
+    try {
+        $hasher=[Security.Cryptography.SHA256]::Create()
+        try { return ([BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }
+        finally { $hasher.Dispose() }
+    } finally { $stream.Dispose() }
+}
 function Test-Payload([string]$path, $release) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return $false }
     if ((Get-Item -LiteralPath $path).Length -ne $release.size) { return $false }
-    return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $release.sha256
+    return (Get-UpdateFileHash $path) -eq $release.sha256
 }
 function Install-Payload([string]$source, [string]$target, $release) {
     if (!(Test-Payload $source $release)) { throw 'La descarga no coincide con su huella. La app anterior se conserva.' }

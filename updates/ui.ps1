@@ -158,12 +158,12 @@ function Validate-App([string]$path, [string]$expectedVersion = '') {
     $diagnostic = New-AppDiagnostic $path
     try {
     $path = $diagnostic.Path
-    $status.Text = 'Comprobando la nueva app antes de instalar...'
+    $status.Text = 'Comprobando la nueva app antes de instalar... Puede tardar unos minutos; puedes cancelar.'
     $info = [Diagnostics.ProcessStartInfo]::new($path, '--self-check')
     $info.UseShellExecute = $false; $info.CreateNoWindow = $true
     $process = [Diagnostics.Process]::Start($info)
     try {
-        $end = [DateTime]::UtcNow.AddSeconds(45)
+        $end = [DateTime]::UtcNow.AddSeconds(180)
         while (!$process.HasExited) {
             [Windows.Forms.Application]::DoEvents()
             if ($script:cancelled -or [DateTime]::UtcNow -gt $end) {
@@ -447,7 +447,7 @@ Politica y desinstalacion: https://github.com/Marcos0o0/DynamicBar/blob/main/PRI
         try {
             [NativeUpdateExit]::DetachOwner($form.Handle)
             if ($Mode -eq 'Install') {
-                $release = [pscustomobject]@{ version=$CurrentVersion; size=(Get-Item -LiteralPath $Source).Length; sha256=(Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash }
+                $release = [pscustomobject]@{ version=$CurrentVersion; size=(Get-Item -LiteralPath $Source).Length; sha256=(Get-UpdateFileHash $Source) }
                 Install-App $Source $release
             } else {
                 if (!$script:release -or !$script:verifiedKey) { throw 'Busca primero una version nueva.' }
