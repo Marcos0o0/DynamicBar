@@ -85,9 +85,14 @@ pub fn render_home(folder: &Path) -> Result<()> {
     render_scenes(
         folder,
         Some(&[
+            "copies-no-results",
+            "notices-no-results",
             "system",
             "system-weather",
+            "system-muted",
+            "system-audio-unavailable",
             "music",
+            "music-notice",
             "compact",
             "compact-small",
             "compact-notice-arrival",
@@ -183,6 +188,8 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                     "time-timer-running",
                     "time-timer-paused",
                     "time-pomodoro",
+                    "copies-no-results",
+                    "notices-no-results",
                     "copies-embedded",
                     "copies-filled",
                     "copies-reading",
@@ -192,8 +199,11 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                     "notices-reading",
                     "system",
                     "system-weather",
+                    "system-muted",
+                    "system-audio-unavailable",
                     "compact-notice-arrival",
                     "compact-notice-rest",
+                    "music-notice",
                     "music-warm",
                     "music-color-discreet",
                     "music-color-wide",
@@ -283,6 +293,16 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                         continue;
                     }
                     let mut data = data.clone();
+                    if scene == "system-muted" {
+                        data.muted = Some(true);
+                        data.microphone_muted = Some(true);
+                    }
+                    if scene == "system-audio-unavailable" {
+                        data.volume = None;
+                        data.muted = None;
+                        data.microphone_muted = None;
+                    }
+                    renderer.set_music_volume(Some(38));
                     renderer.set_notice_attention(if scene == "compact-notice-arrival" {
                         1.0
                     } else {
@@ -578,10 +598,14 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                         }),
                         false,
                     );
-                    let activity =
+                    let activity = if scene == "music-notice" {
+                        Some("Notificación · Discord · ¿Nos conectamos?".to_owned())
+                    } else {
                         dynamicbar_native_preview::activity::caption(timer, pending, timer_now)
-                            .or_else(|| Some("Inicio · 19:24".to_owned()));
+                    };
                     controls.sync_activity(activity.as_deref(), !compact && view == View::Music);
+                    controls.sync_home(&data, !compact && view == View::System);
+                    controls.sync_weather((scene == "system-weather").then_some("Temuco"));
                     shelf.visibility_for(!compact, true, view == View::Shelf);
                     shelf.select_view(view);
                     controls.select_view(view);
@@ -593,14 +617,23 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                     crate::clipboard_ui::preview_history(if scene == "copies-image" {
                         2
                     } else {
-                        usize::from(matches!(scene, "copies-filled" | "copies-reading"))
+                        usize::from(matches!(
+                            scene,
+                            "copies-filled" | "copies-reading" | "copies-no-results"
+                        ))
                     });
                     crate::notification_ui::preview_history(matches!(
                         scene,
-                        "notices-filled" | "notices-reading"
+                        "notices-filled" | "notices-reading" | "notices-no-results"
                     ));
                     copies.layout(width, height, 96)?;
                     copies.show(!compact && view == View::Copies);
+                    if scene == "copies-no-results" {
+                        SetWindowTextW(
+                            GetDlgItem(Some(copies.hwnd()), 950)?,
+                            w!("Una búsqueda sin coincidencias"),
+                        )?;
+                    }
                     if scene == "copies-image" {
                         let list = GetDlgItem(Some(copies.hwnd()), 951)?;
                         SendMessageW(list, LB_SETCURSEL, Some(WPARAM(0)), None);
@@ -617,6 +650,13 @@ fn render_scenes(folder: &Path, selected: Option<&[&str]>) -> Result<()> {
                     notices.set_privacy(false);
                     notices.layout(width, height, 96)?;
                     notices.show(!compact && view == View::Notices);
+                    if scene == "notices-no-results" {
+                        SendMessageW(notices.hwnd(), WM_COMMAND, Some(WPARAM(1113)), None);
+                        SetWindowTextW(
+                            GetDlgItem(Some(notices.hwnd()), 1112)?,
+                            w!("Una búsqueda sin coincidencias"),
+                        )?;
+                    }
                     if scene == "notices-reading" {
                         SendMessageW(notices.hwnd(), WM_COMMAND, Some(WPARAM(1128)), None);
                         SendMessageW(

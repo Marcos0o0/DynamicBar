@@ -77,6 +77,7 @@ pub struct Cover {
 #[derive(Clone, Default, PartialEq)]
 pub struct Track {
     pub generation: u64,
+    pub source_id: String,
     pub title: String,
     pub artist: String,
     pub metadata_ready: bool,
@@ -135,6 +136,7 @@ impl Snapshot {
         Self {
             track: Some(Track {
                 generation: 1,
+                source_id: "demo.exe".into(),
                 title: "Hora violeta".into(),
                 artist: "Audio de demostración".into(),
                 metadata_ready: true,
@@ -1047,6 +1049,11 @@ impl Media {
         self.session = next.map(|session| SessionEvents::new(session, signal));
         self.state.track = self.session.as_ref().map(|events| Track {
             generation: self.generation,
+            source_id: events
+                .session
+                .SourceAppUserModelId()
+                .map(|id| bounded_media_text(&id))
+                .unwrap_or_default(),
             title: "Reproducción actual".into(),
             artist: clock_source(&events.session),
             ..Track::default()

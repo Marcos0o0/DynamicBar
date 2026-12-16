@@ -230,6 +230,11 @@ pub enum ControlKind {
     Text,
     Music,
     Tray,
+    Speaker,
+    Microphone,
+    Mixer,
+    Output,
+    Bell,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ControlStyle {
@@ -609,6 +614,7 @@ pub struct Renderer {
     compact_motion: bool,
     compact_line: std::cell::RefCell<Option<CompactLine>>,
     mixer: bool,
+    music_volume: Option<u8>,
     dock: Dock,
     update_available: Option<String>,
     update_notice: bool,
@@ -676,6 +682,9 @@ pub struct Frame<'a> {
 }
 
 impl Renderer {
+    pub fn set_music_volume(&mut self, value: Option<u8>) {
+        self.music_volume = value;
+    }
     pub fn set_mixer(&mut self, show: bool) {
         self.mixer = show;
     }
@@ -940,6 +949,7 @@ impl Renderer {
                 compact_motion: false,
                 compact_line: Default::default(),
                 mixer: false,
+                music_volume: None,
                 dock: Dock::Top,
                 update_available: None,
                 update_notice: false,
@@ -1028,6 +1038,11 @@ impl Renderer {
                     | ControlKind::Text
                     | ControlKind::Music
                     | ControlKind::Tray
+                    | ControlKind::Speaker
+                    | ControlKind::Microphone
+                    | ControlKind::Mixer
+                    | ControlKind::Output
+                    | ControlKind::Bell
             ) {
                 let unit = h / 28.0;
                 let line = |x1: f32, y1: f32, x2: f32, y2: f32| {
@@ -1046,6 +1061,71 @@ impl Renderer {
                     );
                 };
                 match style.kind {
+                    ControlKind::Speaker => {
+                        for (x1, y1, x2, y2) in [
+                            (-7.0, -2.5, -3.0, -2.5),
+                            (-3.0, -2.5, 1.0, -6.0),
+                            (1.0, -6.0, 1.0, 6.0),
+                            (1.0, 6.0, -3.0, 2.5),
+                            (-3.0, 2.5, -7.0, 2.5),
+                            (-7.0, 2.5, -7.0, -2.5),
+                        ] {
+                            line(x1, y1, x2, y2);
+                        }
+                        if style.playing {
+                            line(4.0, -4.0, 6.0, -2.0);
+                            line(6.0, -2.0, 6.0, 2.0);
+                            line(6.0, 2.0, 4.0, 4.0);
+                        } else {
+                            line(-7.0, -7.0, 7.0, 7.0);
+                        }
+                    }
+                    ControlKind::Microphone => {
+                        self.canvas.DrawRoundedRectangle(
+                            &rounded(
+                                rect(
+                                    cx - 2.5 * unit,
+                                    cy - 7.0 * unit,
+                                    cx + 2.5 * unit,
+                                    cy + 1.0 * unit,
+                                ),
+                                2.5 * unit,
+                            ),
+                            &self.brush,
+                            1.5 * unit,
+                            None,
+                        );
+                        line(-5.0, -1.0, -5.0, 1.0);
+                        line(-5.0, 1.0, -3.0, 4.0);
+                        line(-3.0, 4.0, 3.0, 4.0);
+                        line(3.0, 4.0, 5.0, 1.0);
+                        line(5.0, 1.0, 5.0, -1.0);
+                        line(0.0, 4.0, 0.0, 7.0);
+                        line(-3.0, 7.0, 3.0, 7.0);
+                        if !style.playing {
+                            line(-7.0, -7.0, 7.0, 7.0);
+                        }
+                    }
+                    ControlKind::Mixer => {
+                        for (x, y) in [(-6.0, -2.0), (0.0, 3.0), (6.0, -4.0)] {
+                            line(x, -7.0, x, y - 1.5);
+                            line(x, y + 1.5, x, 7.0);
+                            line(x - 2.0, y, x + 2.0, y);
+                        }
+                    }
+                    ControlKind::Output => {
+                        for (x1, y1, x2, y2) in [
+                            (-7.0, -5.0, 7.0, -5.0),
+                            (7.0, -5.0, 7.0, 3.0),
+                            (7.0, 3.0, -7.0, 3.0),
+                            (-7.0, 3.0, -7.0, -5.0),
+                            (0.0, 3.0, 0.0, 7.0),
+                            (-4.0, 7.0, 4.0, 7.0),
+                        ] {
+                            line(x1, y1, x2, y2);
+                        }
+                    }
+                    ControlKind::Bell => self.bell(cx, cy, 17.0 * unit, true),
                     ControlKind::Music => {
                         line(-1.0, 4.0, -1.0, -5.0);
                         line(-1.0, -5.0, 5.0, -6.5);
@@ -1823,88 +1903,65 @@ impl Renderer {
             View::System => {
                 self.text(
                     frame.clock,
-                    rect(40.0, 76.0, split - 16.0, 130.0),
+                    rect(40.0, 72.0, split - 16.0, 122.0),
                     &self.time_heading,
                     INK,
                 );
-                self.text(
-                    "Ahora",
-                    rect(40.0, 132.0, split - 16.0, 154.0),
-                    &self.centered_small,
-                    MUTED,
-                );
                 if let Some(weather) = self.weather {
-                    self.weather_icon(weather, (right + width - 40.0) / 2.0 - 40.0, 100.0);
+                    self.weather_icon(weather, (right + width - 40.0) / 2.0 - 40.0, 91.0);
                     self.text(
                         &weather.label(),
-                        rect(right + 16.0, 77.0, width - 24.0, 124.0),
+                        rect(right + 16.0, 67.0, width - 24.0, 114.0),
                         &self.time_heading,
                         INK,
                     );
-                    self.text(
-                        "Clima",
-                        rect(right, 132.0, width - 40.0, 154.0),
-                        &self.centered_small,
-                        MUTED,
-                    );
                 } else {
                     self.text(
-                        "Clima",
-                        rect(right, 86.0, width - 40.0, 115.0),
-                        &self.heading,
-                        INK,
-                    );
-                    self.text(
-                        "Configúralo en Ajustes",
-                        rect(right, 124.0, width - 40.0, 150.0),
+                        "—",
+                        rect(right, 78.0, width - 40.0, 105.0),
                         &self.centered_small,
                         MUTED,
                     );
                 }
-                self.rule(40.0, 166.0, width - 40.0, 1.0, DIM);
+                self.rule(40.0, 133.0, width - 40.0, 1.0, DIM);
                 let cpu = frame.system.and_then(|sample| sample.cpu_percent);
-                self.text(
-                    "CPU",
-                    rect(40.0, 181.0, split - 16.0, 205.0),
-                    &self.centered_label,
-                    MUTED,
-                );
-                self.text(
-                    &cpu.map_or_else(|| "Midiendo…".to_owned(), |value| format!("{value:.0} %")),
-                    rect(40.0, 210.0, split - 16.0, 253.0),
-                    &self.time_heading,
-                    INK,
-                );
-                self.text(
-                    "Memoria RAM",
-                    rect(right, 181.0, width - 40.0, 205.0),
-                    &self.centered_label,
-                    MUTED,
-                );
-                self.text(
-                    &frame.system.map_or_else(
-                        || "Midiendo…".to_owned(),
-                        |sample| format!("{} %", sample.memory_percent),
+                for (left, end, name, value, ratio) in [
+                    (
+                        40.0,
+                        split - 16.0,
+                        "CPU",
+                        cpu.map_or_else(|| "—".into(), |v| format!("{v:.0} %")),
+                        cpu.unwrap_or(0.0) / 100.0,
                     ),
-                    rect(right, 210.0, width - 40.0, 253.0),
-                    &self.time_heading,
-                    INK,
-                );
-                for (left, end, ratio) in [
-                    (40.0, split - 16.0, cpu.unwrap_or(0.0) / 100.0),
                     (
                         right,
                         width - 40.0,
+                        "Memoria RAM",
                         frame
                             .system
-                            .map_or(0.0, |sample| sample.memory_percent as f32 / 100.0),
+                            .map_or_else(|| "—".into(), |v| format!("{} %", v.memory_percent)),
+                        frame
+                            .system
+                            .map_or(0.0, |v| v.memory_percent as f32 / 100.0),
                     ),
                 ] {
-                    self.rule(left, 265.0, end, 3.0, DIM);
+                    self.text(
+                        name,
+                        rect(left, 146.0, end - 70.0, 172.0),
+                        &self.label,
+                        MUTED,
+                    );
+                    self.text(
+                        &value,
+                        rect(end - 70.0, 146.0, end, 172.0),
+                        &self.centered_label,
+                        INK,
+                    );
+                    self.rule(left, 183.0, end, 3.0, DIM);
                     if ratio > 0.0 {
                         self.rule(
                             left,
-                            265.0,
+                            183.0,
                             left + (end - left) * ratio.clamp(0.0, 1.0),
                             3.0,
                             INK,
@@ -1918,20 +1975,26 @@ impl Renderer {
                             sample.memory_used_bytes as f64 / 1073741824.0,
                             sample.memory_total_bytes as f64 / 1073741824.0
                         ),
-                        rect(right, 279.0, width - 40.0, 303.0),
-                        &self.centered_small,
+                        rect(right, 188.0, width - 40.0, 207.0),
+                        &self.small,
                         MUTED,
                     );
                 }
                 self.text(
-                    if frame.data.track.as_ref().is_some_and(|t| t.playing) {
-                        "Tu música sigue sonando · abre Música cuando quieras"
-                    } else {
-                        "CPU y RAM del equipo · en directo mientras ves Inicio"
-                    },
-                    rect(40.0, 310.0, width - 40.0, 332.0),
-                    &self.small,
-                    MUTED,
+                    "Volumen general",
+                    rect(40.0, 211.0, width - 110.0, 237.0),
+                    &self.label,
+                    INK,
+                );
+                let level = frame
+                    .data
+                    .volume
+                    .map_or_else(|| "—".into(), |v| format!("{v} %"));
+                self.text(
+                    &level,
+                    rect(width - 104.0, 211.0, width - 40.0, 237.0),
+                    &self.centered_label,
+                    INK,
                 );
                 return;
             }
@@ -2068,14 +2131,9 @@ impl Renderer {
                 MUTED,
             );
         }
-        let volume = if frame.data.audio_error {
-            "Error".into()
-        } else {
-            frame
-                .data
-                .volume
-                .map_or_else(|| "—".to_owned(), |value| format!("{value}%"))
-        };
+        let volume = self
+            .music_volume
+            .map_or_else(|| "—".to_owned(), |value| format!("{value}%"));
         self.text(
             &volume,
             rect(width - 64.0, 311.0, width - 32.0, 331.0),

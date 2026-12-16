@@ -162,6 +162,9 @@ impl Client {
             self.next = Instant::now();
         }
     }
+    pub fn city(&self) -> Option<&str> {
+        self.config.as_ref().map(|config| config.city.as_str())
+    }
     pub fn enabled(&self) -> bool {
         self.config.is_some()
     }

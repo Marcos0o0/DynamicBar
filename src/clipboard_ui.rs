@@ -40,6 +40,7 @@ const MORE: i32 = 969;
 const BACK: i32 = 970;
 const OPEN_DETAIL: i32 = 971;
 const DETAIL_TYPE: i32 = 972;
+const RESET_FILTERS: i32 = 973;
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
 pub const EMBED_SAVE_MESSAGE: u32 = WM_APP + 70;
 pub const EMBED_CLOSE_MESSAGE: u32 = WM_APP + 72;
@@ -208,7 +209,7 @@ fn text(hwnd: HWND, id: i32, value: &str) {
     let value: Vec<_> = value.encode_utf16().chain(Some(0)).collect();
     unsafe {
         if let Ok(control) = GetDlgItem(Some(hwnd), id) {
-            let _ = SetWindowTextW(control, PCWSTR(value.as_ptr()));
+            crate::controls::set_caption(control, PCWSTR(value.as_ptr()));
         }
     }
 }
@@ -321,8 +322,10 @@ fn selection(hwnd: HWND, context: &Context) {
                     } else {
                         "La captura está desactivada. Puedes activarla en Ajustes → Uso."
                     }
+                } else if context.embedded {
+                    "Prueba otra búsqueda o pulsa Ver todo para quitar los filtros."
                 } else {
-                    "Sin coincidencias. Cambia la búsqueda o ve a Más y elige Filtrar copias. Esc limpia solo la búsqueda."
+                    "Sin coincidencias. Cambia la búsqueda o el filtro. Esc limpia solo la búsqueda."
                 }.into()
             })
         },
@@ -410,7 +413,23 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
                 "Sin coincidencias"
             },
         );
-        text(hwnd, MORE, if reading { "Acciones ▾" } else { "Más ▾" });
+        let filtered = !read(hwnd, SEARCH).trim().is_empty() || context.filter != Filter::All;
+        crate::controls::visibility(GetDlgItem(Some(hwnd), RESET_FILTERS)?, empty && filtered);
+        text(
+            hwnd,
+            MORE,
+            if reading {
+                "Acciones ▾"
+            } else {
+                match context.filter {
+                    Filter::All => "Más ▾",
+                    Filter::Text => "Texto ▾",
+                    Filter::Links => "Enlaces ▾",
+                    Filter::Images => "Imágenes ▾",
+                    Filter::Pinned => "Fijados ▾",
+                }
+            },
+        );
         let available = (height - s(52) - if status { s(28) } else { 0 }).max(1);
         let body = if available >= s(64) {
             available / s(64) * s(64)
@@ -421,6 +440,7 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
             (SEARCH, 0, s(10), width - s(100), s(30)),
             (MORE, width - s(92), s(10), s(92), s(30)),
             (BACK, 0, s(10), s(94), s(30)),
+            (RESET_FILTERS, s(8), height - s(32), s(132), s(30)),
             (LIST, 0, s(52), width, body),
             (960, s(8), s(77), width - s(16), s(28)),
             (DETAIL_TYPE, s(8), s(54), width - s(16), s(26)),
@@ -457,8 +477,16 @@ fn arrange(hwnd: HWND, context: &Context) -> Result<()> {
             )?;
         }
         let content = GetDlgItem(Some(hwnd), CONTENT)?;
-        let style = GetWindowLongPtrW(content, GWL_STYLE) as u32;
-        SetWindowLongPtrW(content, GWL_STYLE, (style & !WS_BORDER.0) as isize);
+        let old_style = GetWindowLongPtrW(content, GWL_STYLE) as u32;
+        let style = old_style & !WS_BORDER.0;
+        let style = if empty {
+            style & !WS_TABSTOP.0
+        } else {
+            style | WS_TABSTOP.0
+        };
+        if old_style != style {
+            SetWindowLongPtrW(content, GWL_STYLE, style as isize);
+        }
         let lines = SendMessageW(content, EM_GETLINECOUNT, None, None).0;
         let visible_lines = if empty {
             5
@@ -1118,7 +1146,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
             let _ = crate::dialog_theme::search_shortcuts(hwnd, SEARCH);
             SetWindowLongPtrW(hwnd, USER, l.0);
             let embedded = (*(l.0 as *const Context)).embedded;
-            for id in [BACK, DETAIL_TYPE] {
+            for id in [BACK, DETAIL_TYPE, RESET_FILTERS] {
                 let _ = ShowWindow(GetDlgItem(Some(hwnd), id).unwrap_or_default(), SW_HIDE);
             }
             if embedded && let Ok(list) = GetDlgItem(Some(hwnd), LIST) {
@@ -1262,6 +1290,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         };
         let current = selected(hwnd, context);
         match id {
+            RESET_FILTERS => {
+                context.filter = Filter::All;
+                context.reading = false;
+                text(hwnd, SEARCH, "");
+                refresh(hwnd, context);
+                if IsWindowVisible(hwnd).as_bool()
+                    && GetForegroundWindow() == GetAncestor(hwnd, GA_ROOT)
+                    && let Ok(search) = GetDlgItem(Some(hwnd), SEARCH)
+                {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(search));
+                }
+                return 1;
+            }
             UNDO => {
                 if let Some(id) = HISTORY.with(|h| h.borrow_mut().undo_remove()) {
                     context.filter = Filter::All;
@@ -1439,6 +1480,13 @@ fn template() -> Vec<u32> {
         out.extend(v.encode_utf16().chain(Some(0)));
     }
     let items = [
+        (
+            RESET_FILTERS,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [12, 244, 100, 20],
+            "Ver todo",
+        ),
         (BACK, "BUTTON", WS_TABSTOP.0, [12, 10, 90, 20], "Volver"),
         (
             DETAIL_TYPE,
@@ -1931,6 +1979,38 @@ fn check_embedded() -> Result<()> {
                     & WS_VISIBLE.0
                     != 0
             };
+            let history_before = HISTORY.with(|h| (h.borrow().entries.len(), h.borrow().enabled));
+            view.context.filter = Filter::Pinned;
+            text(hwnd, SEARCH, "sin coincidencia de prueba");
+            refresh(hwnd, &mut view.context);
+            assert!(visible(RESET_FILTERS));
+            assert_eq!(
+                GetWindowLongPtrW(GetDlgItem(Some(hwnd), CONTENT)?, GWL_STYLE) as u32
+                    & WS_TABSTOP.0,
+                0,
+                "Empty-state help should not interrupt keyboard navigation"
+            );
+            let search = GetDlgItem(Some(hwnd), SEARCH)?;
+            SendMessageW(search, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(5)));
+            text(hwnd, SEARCH, &read(hwnd, SEARCH));
+            let selection =
+                SendMessageW(search, windows::Win32::UI::Controls::EM_GETSEL, None, None).0;
+            assert_eq!(selection & 0xffff, 2);
+            assert_eq!(
+                (selection >> 16) & 0xffff,
+                5,
+                "An unchanged query must preserve the text selection"
+            );
+            assert_eq!(read(hwnd, MORE), "Fijados ▾");
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(RESET_FILTERS as usize)), None);
+            assert_eq!(view.context.filter, Filter::All);
+            assert_eq!(read(hwnd, SEARCH), "");
+            assert!(!visible(RESET_FILTERS));
+            assert_eq!(
+                HISTORY.with(|h| (h.borrow().entries.len(), h.borrow().enabled)),
+                history_before,
+                "Ver todo must only reset view filters"
+            );
             let list = GetDlgItem(Some(hwnd), LIST)?;
             assert!(
                 !visible(CONTENT) && !visible(COPY),

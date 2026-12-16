@@ -305,3 +305,27 @@ fn notice_motion_expires_and_suppression_removes_its_start() {
     h.dismiss_preview();
     assert_eq!(h.preview_started(now), None);
 }
+
+#[test]
+fn each_new_notice_can_preview_while_music_is_open() {
+    let now = Instant::now();
+    let mut h = History::default();
+    h.private = false;
+    h.ingest(vec![], now, false);
+    h.ingest(vec![notice(1, "Chat")], now, false);
+    h.ingest(vec![notice(2, "Chat")], now + Duration::from_secs(6), false);
+    assert_eq!(
+        h.preview(now + Duration::from_secs(6)).unwrap().1,
+        "Título 2"
+    );
+    h.ingest(
+        vec![notice(3, "Chat")],
+        now + Duration::from_secs(12),
+        false,
+    );
+    assert_eq!(
+        h.preview(now + Duration::from_secs(12)).unwrap().1,
+        "Título 3"
+    );
+    assert_eq!(h.unread(), 3);
+}

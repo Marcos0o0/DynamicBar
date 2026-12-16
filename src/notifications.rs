@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     time::{Duration, Instant},
 };
 
@@ -49,7 +49,6 @@ pub struct History {
     initialized: bool,
     baseline: i64,
     muted: HashSet<String>,
-    last: HashMap<String, Instant>,
     preview: Option<(Instant, Notice)>,
 }
 impl Default for History {
@@ -61,7 +60,6 @@ impl Default for History {
             initialized: false,
             baseline: i64::MIN,
             muted: HashSet::new(),
-            last: HashMap::new(),
             preview: None,
         }
     }
@@ -110,14 +108,11 @@ impl History {
         if suppressed {
             self.preview = None;
         }
-        self.last
-            .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(30));
         let mut changed = false;
         for notice in items.into_iter().rev() {
             if notice.created <= self.baseline || self.seen.contains(&notice.key()) {
                 continue;
             }
-            let quiet = self.last.insert(notice.app_id.clone(), now).is_none();
             if self.muted.contains(&notice.app_id) {
                 continue;
             }
@@ -134,19 +129,15 @@ impl History {
                 if let Some((at, old)) = &mut self.preview {
                     if now.saturating_duration_since(*at) < Duration::from_secs(5) {
                         *old = notice;
-                    } else if quiet {
+                    } else {
                         self.preview = Some((now, notice));
                     }
-                } else if quiet {
+                } else {
                     self.preview = Some((now, notice));
                 }
             }
         }
         self.seen = current;
-        // Bound the per-app quiet map too, including adversarial batches of unique apps.
-        if self.last.len() > 256 {
-            self.last.clear();
-        }
         changed
     }
     pub fn preview(&self, now: Instant) -> Option<(String, String)> {
@@ -213,7 +204,6 @@ impl History {
         self.initialized = false;
         self.seen.clear();
         self.preview = None;
-        self.last.clear();
     }
 }
 

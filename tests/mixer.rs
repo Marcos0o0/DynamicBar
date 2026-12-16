@@ -6,6 +6,7 @@ fn session(id: &str, app: &str, volume: u8, muted: bool) -> Session {
         app: app.into(),
         name: app.into(),
         path: None,
+        source_id: None,
         volume,
         muted,
     }
@@ -76,4 +77,36 @@ fn order_and_targets_are_deterministic_and_duplicate_ids_are_not_written_twice()
     assert_eq!(rows[0].name, "Alpha");
     assert_eq!(rows[0].ids, ["a", "b"]);
     assert_eq!(rows[1].name, "Zulu");
+}
+
+#[test]
+fn music_volume_resolves_only_the_selected_application() {
+    use dynamicbar_native_preview::mixer::music_group;
+    let mut spotify = session("spotify", "spotify-app", 35, false);
+    spotify.path = Some(r"C:\Apps\Spotify.exe".into());
+    let mut browser = session("browser", "edge-app", 80, false);
+    browser.path = Some(r"C:\Apps\msedge.exe".into());
+    let mut apple = session("apple", "apple-app", 60, true);
+    apple.source_id = Some("AppleInc.AppleMusicWin_test!App".into());
+    let sessions = vec![spotify.clone(), browser, apple];
+    assert_eq!(music_group("Spotify.exe", &sessions).unwrap().volume, 35);
+    assert_eq!(
+        music_group("SPOTIFY.EXE", &sessions).unwrap().ids,
+        ["spotify"]
+    );
+    assert_eq!(
+        music_group("msedge.exe", &sessions).unwrap().ids,
+        vec!["browser"]
+    );
+    assert_eq!(
+        music_group("AppleInc.AppleMusicWin_test!App", &sessions)
+            .unwrap()
+            .ids,
+        vec!["apple"]
+    );
+    assert!(music_group("unknown", &sessions).is_none());
+    assert!(music_group("", &sessions).is_none());
+    let mut duplicate = spotify.clone();
+    duplicate.app = "another-install".into();
+    assert!(music_group("Spotify.exe", &[spotify, duplicate]).is_none());
 }

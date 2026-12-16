@@ -45,6 +45,7 @@ const DETAIL_APP: i32 = 1125;
 const DETAIL_TITLE: i32 = 1126;
 const DETAIL_LOGO: i32 = 1127;
 const OPEN_DETAIL: i32 = 1128;
+const RESET_FILTERS: i32 = 1129;
 const USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(2 * std::mem::size_of::<isize>() as i32);
 pub const EMBED_SAVE_MESSAGE: u32 = WM_APP + 71;
 pub const EMBED_CLOSE_MESSAGE: u32 = WM_APP + 73;
@@ -205,7 +206,6 @@ impl Embedded {
                 Some(WPARAM(0)),
                 Some(LPARAM(s(64) as isize)),
             );
-            set(self.hwnd, UNMUTE, "Más ▾");
         }
         self.context.dpi = dpi;
         unsafe {
@@ -437,7 +437,7 @@ fn set(hwnd: HWND, id: i32, value: &str) {
     let wide: Vec<_> = value.encode_utf16().chain(Some(0)).collect();
     unsafe {
         if let Ok(control) = GetDlgItem(Some(hwnd), id) {
-            let _ = SetWindowTextW(control, PCWSTR(wide.as_ptr()));
+            crate::controls::set_caption(control, PCWSTR(wide.as_ptr()));
         }
     }
 }
@@ -509,11 +509,15 @@ fn selection(hwnd: HWND, c: &Context) {
                     } else {s.status}
                 }
             } else if c.pending_only && s.history.unread() == 0 {
-                "No hay notificaciones pendientes. Desactiva Solo pendientes para ver las leídas."
+                if c.embedded { "No hay notificaciones sin leer. Ver todo recupera también las leídas." }
+                else { "No hay notificaciones sin leer. Desactiva Solo sin leer para ver las leídas." }
             } else if c.pending_only {
-                "Sin coincidencias pendientes. Cambia la búsqueda o desactiva Solo pendientes."
+                if c.embedded { "Prueba otra búsqueda o pulsa Ver todo para incluir también las leídas." }
+                else { "Sin coincidencias. Cambia la búsqueda o desactiva Solo sin leer." }
             } else if s.history.private {
                 "Sin coincidencias por aplicación. El contenido oculto no se incluye en la búsqueda. Esc limpia la búsqueda."
+            } else if c.embedded {
+                "Prueba otra búsqueda o pulsa Ver todo."
             } else {
                 "Sin coincidencias. Cambia la búsqueda; Esc permite limpiarla."
             }.into()
@@ -604,6 +608,7 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
             (state.worker.is_some(), state.request.is_some())
         });
         let status = !empty && !reading && !receiving && !c.demo;
+        let filtered = !query(hwnd).trim().is_empty() || c.pending_only;
         for id in [
             1121, IDCANCEL.0, MUTE, CLEAR, READ_ALL, PRIVACY, PENDING, REMOVE, SAVE, SHOW,
         ] {
@@ -619,12 +624,26 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
             (DETAIL_TITLE, reading),
             (DETAIL_LOGO, reading),
             (READ, reading),
-            (ACTIVATE, empty && !receiving && !waiting && !c.demo),
+            (RESET_FILTERS, empty && filtered),
+            (
+                ACTIVATE,
+                empty && !filtered && !receiving && !waiting && !c.demo,
+            ),
             (STATUS, status),
         ] {
             crate::controls::visibility(GetDlgItem(Some(hwnd), id)?, show);
         }
-        set(hwnd, UNMUTE, if reading { "Acciones ▾" } else { "Más ▾" });
+        set(
+            hwnd,
+            UNMUTE,
+            if reading {
+                "Acciones ▾"
+            } else if c.pending_only {
+                "Sin leer ▾"
+            } else {
+                "Más ▾"
+            },
+        );
         set(
             hwnd,
             1120,
@@ -644,6 +663,7 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
             (SEARCH, 0, s(10), width - s(100), s(30)),
             (UNMUTE, width - s(92), s(10), s(92), s(30)),
             (BACK, 0, s(10), s(94), s(30)),
+            (RESET_FILTERS, s(8), height - s(32), s(132), s(30)),
             (LIST, 0, s(52), width, body),
             (1120, s(8), s(77), width - s(16), s(28)),
             (DETAIL_LOGO, 0, s(52), s(44), s(44)),
@@ -675,8 +695,16 @@ fn arrange(hwnd: HWND, c: &Context) -> Result<()> {
             )?;
         }
         let content = GetDlgItem(Some(hwnd), CONTENT)?;
-        let style = GetWindowLongPtrW(content, GWL_STYLE) as u32;
-        SetWindowLongPtrW(content, GWL_STYLE, (style & !WS_BORDER.0) as isize);
+        let old_style = GetWindowLongPtrW(content, GWL_STYLE) as u32;
+        let style = old_style & !WS_BORDER.0;
+        let style = if empty {
+            style & !WS_TABSTOP.0
+        } else {
+            style | WS_TABSTOP.0
+        };
+        if old_style != style {
+            SetWindowLongPtrW(content, GWL_STYLE, style as isize);
+        }
         let lines = SendMessageW(content, EM_GETLINECOUNT, None, None).0;
         let visible_lines = if empty {
             4
@@ -877,7 +905,6 @@ fn paint_notice_logo(
     notice: &dynamicbar_native_preview::notifications::Notice,
     size: i32,
 ) {
-    use windows::Win32::Graphics::Gdi::*;
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(item.hwndItem) }.max(96);
     let s = |v| crate::controls::scale(v, dpi);
     let bounds = RECT {
@@ -886,7 +913,38 @@ fn paint_notice_logo(
         right: item.rcItem.left + s(9 + size),
         bottom: item.rcItem.top + (item.rcItem.bottom - item.rcItem.top + s(size)) / 2,
     };
-    if let Some(cover) = crate::notification_provider::logo(&notice.app_id) {
+    paint_app_logo(
+        item.hDC,
+        bounds,
+        crate::notification_provider::logo(&notice.app_id),
+        &notice.app,
+    );
+}
+pub(crate) fn paint_preview_logo(dc: windows::Win32::Graphics::Gdi::HDC, bounds: RECT, app: &str) {
+    if let Some(cover) = preview_logo() {
+        paint_app_logo(dc, bounds, Some(cover), app);
+    } else {
+        crate::draw::paint_control(
+            dc,
+            bounds,
+            crate::draw::ControlStyle {
+                kind: crate::draw::ControlKind::Bell,
+                fill: None,
+                ink: 0xf4f1eb,
+                focused: false,
+                playing: false,
+            },
+        );
+    }
+}
+fn paint_app_logo(
+    dc: windows::Win32::Graphics::Gdi::HDC,
+    bounds: RECT,
+    cover: Option<std::sync::Arc<crate::media::Cover>>,
+    app: &str,
+) {
+    use windows::Win32::Graphics::Gdi::*;
+    if let Some(cover) = cover {
         let painted = LOGO_SURFACES.with(|cache| {
             let mut cache = cache.borrow_mut();
             if !cache
@@ -912,11 +970,11 @@ fn paint_notice_logo(
             };
             unsafe {
                 GdiAlphaBlend(
-                    item.hDC,
+                    dc,
                     bounds.left,
                     bounds.top,
-                    s(size),
-                    s(size),
+                    bounds.right - bounds.left,
+                    bounds.right - bounds.left,
                     image.dc,
                     0,
                     0,
@@ -936,15 +994,14 @@ fn paint_notice_logo(
             return;
         }
     }
-    let letter = notice
-        .app
+    let letter = app
         .chars()
         .next()
         .unwrap_or('N')
         .to_uppercase()
         .collect::<String>();
     crate::draw::paint_control(
-        item.hDC,
+        dc,
         bounds,
         crate::draw::ControlStyle {
             kind: crate::draw::ControlKind::Surface,
@@ -954,7 +1011,14 @@ fn paint_notice_logo(
             playing: false,
         },
     );
-    crate::draw::paint_text(item.hDC, bounds, &letter, s(12), 0xf4f1eb, true);
+    crate::draw::paint_text(
+        dc,
+        bounds,
+        &letter,
+        (bounds.bottom - bounds.top) / 2,
+        0xf4f1eb,
+        true,
+    );
 }
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
     if msg == WM_DRAWITEM && l.0 != 0 {
@@ -1231,6 +1295,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 "Contenido de la notificación seleccionada",
             );
             let _ = crate::dialog_theme::search_shortcuts(hwnd, SEARCH);
+            if let Ok(reset) = GetDlgItem(Some(hwnd), RESET_FILTERS) {
+                crate::controls::visibility(reset, false);
+            }
             if let Ok(control) = GetDlgItem(Some(hwnd), SEARCH) {
                 SendMessageW(control, EM_SETLIMITTEXT, Some(WPARAM(200)), None);
             }
@@ -1363,6 +1430,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
             PENDING => {
                 c.pending_only = !c.pending_only;
             }
+            RESET_FILTERS => {
+                c.pending_only = false;
+                c.reading = false;
+                set(hwnd, SEARCH, "");
+                refresh(hwnd, c);
+                if IsWindowVisible(hwnd).as_bool()
+                    && GetForegroundWindow() == GetAncestor(hwnd, GA_ROOT)
+                    && let Ok(search) = GetDlgItem(Some(hwnd), SEARCH)
+                {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(search));
+                }
+                return 1;
+            }
             SAVE if !c.demo => {
                 c.saved = saved_selection(hwnd, c);
                 if c.saved.is_some() {
@@ -1424,6 +1504,13 @@ fn template() -> Vec<u32> {
         out.extend(v.encode_utf16().chain(Some(0)));
     }
     let items = [
+        (
+            RESET_FILTERS,
+            "BUTTON",
+            WS_TABSTOP.0,
+            [12, 242, 100, 20],
+            "Ver todo",
+        ),
         (BACK, "BUTTON", WS_TABSTOP.0, [12, 10, 90, 20], "Volver"),
         (
             DETAIL_APP,
@@ -1466,7 +1553,7 @@ fn template() -> Vec<u32> {
             "BUTTON",
             WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
             [270, 38, 108, 20],
-            "Solo pendientes",
+            "Solo sin leer",
         ),
         (
             LIST,
@@ -1604,6 +1691,44 @@ fn template() -> Vec<u32> {
         .map(|v| v[0] as u32 | ((v[1] as u32) << 16))
         .collect()
 }
+pub(crate) fn check_music_previews(mut check: impl FnMut(u32) -> Result<()>) -> Result<()> {
+    let old = STATE.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
+    STATE.with(|slot| {
+        let mut state = slot.borrow_mut();
+        state.history.private = false;
+        state.history.ingest(vec![], Instant::now(), false);
+    });
+    let result = (|| {
+        check(0)?;
+        for id in 1..=3 {
+            STATE.with(|slot| {
+                let mut state = slot.borrow_mut();
+                let suppressed = state.suppressed;
+                assert!(
+                    !suppressed,
+                    "Open Music must allow fresh notification previews"
+                );
+                state.history.ingest(
+                    vec![dynamicbar_native_preview::notifications::Notice {
+                        id,
+                        created: id as i64,
+                        app_id: "synthetic".into(),
+                        app: "App de prueba".into(),
+                        title: format!("Mensaje {id}"),
+                        body: String::new(),
+                    }],
+                    Instant::now(),
+                    suppressed,
+                );
+            });
+            check(id)?;
+        }
+        Ok(())
+    })();
+    STATE.with(|slot| *slot.borrow_mut() = old);
+    result
+}
+
 pub(crate) fn preview_history(populated: bool) {
     STATE.with(|slot| {
         let mut s = slot.borrow_mut();
@@ -1748,7 +1873,7 @@ pub fn render(path: &std::path::Path, empty: bool) -> Result<()> {
             let len = GetWindowTextW(control, &mut content).max(0) as usize;
             assert!(
                 String::from_utf16_lossy(&content[..len])
-                    .contains("No hay notificaciones pendientes")
+                    .contains("No hay notificaciones sin leer")
             );
             let status = GetDlgItem(Some(hwnd), STATUS)?;
             let len = GetWindowTextW(status, &mut content).max(0) as usize;
@@ -1928,6 +2053,49 @@ fn check_embedded() -> Result<()> {
                 "The inbox must use the full width without a side reader"
             );
             assert!(!visible(READ));
+            let before = STATE.with(|s| {
+                (
+                    s.borrow().history.entries.len(),
+                    s.borrow().history.private,
+                    s.borrow().history.unread(),
+                )
+            });
+            view.context.pending_only = true;
+            set(hwnd, SEARCH, "sin coincidencia de prueba");
+            refresh(hwnd, &mut view.context);
+            assert!(visible(RESET_FILTERS));
+            assert_eq!(
+                GetWindowLongPtrW(GetDlgItem(Some(hwnd), CONTENT)?, GWL_STYLE) as u32
+                    & WS_TABSTOP.0,
+                0,
+                "Empty-state help should not interrupt keyboard navigation"
+            );
+            let search = GetDlgItem(Some(hwnd), SEARCH)?;
+            SendMessageW(search, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(5)));
+            set(hwnd, SEARCH, &query(hwnd));
+            let selection = SendMessageW(search, EM_GETSEL, None, None).0;
+            assert_eq!(selection & 0xffff, 2);
+            assert_eq!(
+                (selection >> 16) & 0xffff,
+                5,
+                "An unchanged query must preserve the text selection"
+            );
+            let mut label = [0u16; 80];
+            let len = GetWindowTextW(GetDlgItem(Some(hwnd), UNMUTE)?, &mut label).max(0) as usize;
+            assert_eq!(String::from_utf16_lossy(&label[..len]), "Sin leer ▾");
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(RESET_FILTERS as usize)), None);
+            assert!(!view.context.pending_only);
+            assert_eq!(query(hwnd), "");
+            assert!(!visible(RESET_FILTERS));
+            assert_eq!(
+                STATE.with(|s| (
+                    s.borrow().history.entries.len(),
+                    s.borrow().history.private,
+                    s.borrow().history.unread()
+                )),
+                before,
+                "Ver todo must not alter notifications or their privacy/read status"
+            );
             let list = GetDlgItem(Some(hwnd), LIST)?;
             SendMessageW(list, WM_KEYDOWN, Some(WPARAM(0x0d)), None);
             assert!(view.context.reading && visible(CONTENT) && visible(BACK));

@@ -851,7 +851,7 @@ fn template() -> Vec<u32> {
     }
     let mut items = vec![
         (906, "STATIC", 0, "Mezclador"),
-        (BACK as i32, "BUTTON", WS_TABSTOP.0, "Volver a Música"),
+        (BACK as i32, "BUTTON", WS_TABSTOP.0, "Volver"),
         (
             907,
             "STATIC",
@@ -932,6 +932,7 @@ fn fixture(count: usize) -> Snapshot {
                 app: name.to_string(),
                 name: name.to_string(),
                 path: None,
+                source_id: None,
                 volume: (90 - i * 9) as u8,
                 muted: i == 2,
             })

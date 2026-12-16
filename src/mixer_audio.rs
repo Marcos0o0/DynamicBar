@@ -1,4 +1,4 @@
-//! Core Audio lives on one MTA worker, only while the mixer is open.
+//! Core Audio lives on an MTA worker while the mixer or Music panel is in use.
 use dynamicbar_native_preview::mixer::{Session, Target, valid_target};
 use std::{
     path::PathBuf,
@@ -14,6 +14,7 @@ use windows::{
     Win32::{
         Foundation::*,
         Media::Audio::{Endpoints::*, *},
+        Storage::Packaging::Appx::GetApplicationUserModelId,
         System::{Com::*, Threading::*},
         UI::WindowsAndMessaging::*,
     },
@@ -39,6 +40,48 @@ pub enum Change {
     Volume(u8),
     Mute(bool),
 }
+/// Keep the latest user intent visible until Core Audio acknowledges it.
+#[derive(Default)]
+pub struct MusicState {
+    pub snapshot: Snapshot,
+    sent: u64,
+}
+impl MusicState {
+    pub fn queue(&mut self, target: &Target, change: &Change) -> Option<u64> {
+        let live: Vec<_> = self
+            .snapshot
+            .sessions
+            .iter()
+            .map(|s| s.id.clone())
+            .collect();
+        if target.ids.is_empty() || !valid_target(target, self.snapshot.generation, &live) {
+            return None;
+        }
+        let serial = self.sent.max(self.snapshot.revision).checked_add(1)?;
+        for session in self
+            .snapshot
+            .sessions
+            .iter_mut()
+            .filter(|s| target.ids.contains(&s.id))
+        {
+            match change {
+                Change::Volume(value) => session.volume = (*value).min(100),
+                Change::Mute(value) => session.muted = *value,
+            }
+        }
+        self.sent = serial;
+        Some(serial)
+    }
+    pub fn update(&mut self, snapshot: Snapshot) -> bool {
+        if snapshot.generation == self.snapshot.generation && snapshot.revision < self.sent {
+            return false;
+        }
+        let changed = snapshot != self.snapshot;
+        self.snapshot = snapshot;
+        changed
+    }
+}
+
 struct Signal {
     flags: AtomicU32,
     wake: mpsc::SyncSender<()>,
@@ -494,9 +537,36 @@ fn describe(control: &IAudioSessionControl2, id: String) -> Result<Session> {
         app,
         name,
         path,
+        source_id: if system { None } else { process_source_id(pid) },
         volume: 0,
         muted: false,
     })
+}
+fn process_source_id(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let result = (|| {
+            let mut size = 0;
+            if GetApplicationUserModelId(process, &mut size, None) != ERROR_INSUFFICIENT_BUFFER
+                || size == 0
+                || size > 512
+            {
+                return None;
+            }
+            let mut value = vec![0u16; size as usize];
+            if GetApplicationUserModelId(process, &mut size, Some(PWSTR(value.as_mut_ptr())))
+                != ERROR_SUCCESS
+            {
+                return None;
+            }
+            let length = value.iter().position(|v| *v == 0).unwrap_or(value.len());
+            String::from_utf16(&value[..length])
+                .ok()
+                .filter(|s| !s.is_empty())
+        })();
+        let _ = CloseHandle(process);
+        result
+    }
 }
 fn process_path(pid: u32) -> Option<PathBuf> {
     unsafe {
@@ -530,5 +600,96 @@ fn device_name(device: &IMMDevice) -> Option<String> {
         let text = PropVariantToStringAlloc(&value).ok().map(owned_string);
         let _ = PropVariantClear(&mut value);
         text.filter(|s| !s.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod music_state_tests {
+    use super::*;
+    fn fixture() -> (MusicState, Target) {
+        let session = |id: &str, volume| Session {
+            id: id.into(),
+            app: id.into(),
+            name: id.into(),
+            path: None,
+            source_id: None,
+            volume,
+            muted: false,
+        };
+        (
+            MusicState {
+                snapshot: Snapshot {
+                    generation: 7,
+                    volume: Some(62),
+                    sessions: vec![session("music", 35), session("other", 80)],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            Target {
+                generation: 7,
+                ids: vec!["music".into()],
+            },
+        )
+    }
+    #[test]
+    fn rapid_mute_clicks_toggle_the_latest_intent_without_touching_other_audio() {
+        let (mut state, target) = fixture();
+        for serial in 1..=2 {
+            let desired = !state.snapshot.sessions[0].muted;
+            assert_eq!(state.queue(&target, &Change::Mute(desired)), Some(serial));
+        }
+        assert!(!state.snapshot.sessions[0].muted);
+        assert_eq!(state.snapshot.volume, Some(62));
+        assert!(!state.snapshot.muted && !state.snapshot.sessions[1].muted);
+        assert_eq!(state.snapshot.sessions[0].volume, 35);
+    }
+    #[test]
+    fn stale_callbacks_cannot_rewind_a_slider_and_the_acknowledgement_is_authoritative() {
+        let (mut state, target) = fixture();
+        let stale = state.snapshot.clone();
+        assert_eq!(state.queue(&target, &Change::Volume(20)), Some(1));
+        assert_eq!(state.queue(&target, &Change::Volume(70)), Some(2));
+        assert!(!state.update(stale.clone()));
+        assert_eq!(state.snapshot.sessions[0].volume, 70);
+        let mut acknowledged = stale;
+        acknowledged.revision = 2;
+        acknowledged.sessions[0].volume = 68;
+        assert!(state.update(acknowledged));
+        assert_eq!(state.snapshot.sessions[0].volume, 68);
+        assert_eq!(state.snapshot.sessions[1].volume, 80);
+        assert_eq!(state.snapshot.volume, Some(62));
+    }
+    #[test]
+    fn a_device_change_cancels_pending_values_and_master_or_missing_targets_are_rejected() {
+        let (mut state, target) = fixture();
+        let original = state.snapshot.clone();
+        assert_eq!(
+            state.queue(
+                &Target {
+                    generation: 7,
+                    ids: vec![]
+                },
+                &Change::Volume(0)
+            ),
+            None
+        );
+        assert_eq!(
+            state.queue(
+                &Target {
+                    generation: 7,
+                    ids: vec!["gone".into()]
+                },
+                &Change::Mute(true)
+            ),
+            None
+        );
+        assert_eq!(state.snapshot, original);
+        state.queue(&target, &Change::Mute(true)).unwrap();
+        let mut replacement = original;
+        replacement.generation = 8;
+        assert!(state.update(replacement));
+        assert!(!state.snapshot.sessions[0].muted);
+        assert_eq!(state.queue(&target, &Change::Volume(0)), None);
     }
 }

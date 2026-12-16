@@ -7,6 +7,7 @@ pub struct Session {
     pub app: String,
     pub name: String,
     pub path: Option<PathBuf>,
+    pub source_id: Option<String>,
     pub volume: u8,
     pub muted: bool,
 }
@@ -63,4 +64,42 @@ pub fn groups(sessions: &[Session]) -> Vec<Group> {
             .then(a.ids.cmp(&b.ids))
     });
     rows
+}
+
+/// A music slider must never fall back to master volume or an ambiguous application.
+pub fn music_group(source: &str, sessions: &[Session]) -> Option<Group> {
+    let source = source.trim();
+    if source.is_empty() {
+        return None;
+    }
+    let desktop = !source.contains(['!', '\\', '/']);
+    let lower = source.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    let candidates: Vec<_> = sessions
+        .iter()
+        .filter(|session| {
+            session
+                .source_id
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(source))
+                || desktop
+                    && session
+                        .path
+                        .as_ref()
+                        .and_then(|p| p.file_stem())
+                        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case(stem))
+        })
+        .collect();
+    let app = &candidates.first()?.app;
+    if candidates.iter().any(|s| &s.app != app) {
+        return None;
+    }
+    let selected: Vec<_> = sessions.iter().filter(|s| &s.app == app).cloned().collect();
+    if selected.iter().any(|s| s.id.is_empty()) {
+        return None;
+    }
+    groups(&selected)
+        .into_iter()
+        .next()
+        .filter(|g| !g.ids.is_empty())
 }

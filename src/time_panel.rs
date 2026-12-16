@@ -5,7 +5,10 @@ use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
         Graphics::Gdi::*,
-        UI::{Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
+        UI::{
+            Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled, SetFocus},
+            WindowsAndMessaging::*,
+        },
     },
     core::{PCWSTR, Result, w},
 };
@@ -122,6 +125,19 @@ impl TimePanel {
         Ok(panel)
     }
 
+    pub fn focus_entry(&self) {
+        unsafe {
+            let entry = [self.selected, START, PAUSE, ADVANCE]
+                .into_iter()
+                .map(|index| self.buttons[index])
+                .find(|handle| {
+                    IsWindowVisible(*handle).as_bool() && IsWindowEnabled(*handle).as_bool()
+                });
+            if let Some(entry) = entry {
+                let _ = SetFocus(Some(entry));
+            }
+        }
+    }
     pub fn selected_seconds(&self) -> u64 {
         PRESETS[self.selected]
     }

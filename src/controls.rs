@@ -35,6 +35,13 @@ pub const OPEN_COPIES: u32 = 142;
 pub const OPEN_NOTICES: u32 = 143;
 pub const OPEN_SYSTEM: u32 = 144;
 pub const OPEN_MIXER: u32 = 145;
+pub const HOME_VOLUME: u32 = 147;
+pub const HOME_MUTE: u32 = 148;
+pub const HOME_MIC: u32 = 149;
+pub const HOME_MIXER: u32 = 150;
+pub const HOME_OUTPUT: u32 = 151;
+pub const MUSIC_MUTE: u32 = 152;
+pub const HOME_WEATHER: u32 = 153;
 pub const VOLUME_MIXER: u32 = 105;
 pub const VOLUME_BEGIN: u32 = WM_APP + 3;
 pub const VOLUME_END: u32 = WM_APP + 4;
@@ -65,7 +72,11 @@ pub struct Controls {
     notice_tip_text: std::cell::RefCell<Vec<u16>>,
     buttons: [HWND; 4],
     volume_label: HWND,
+    music_mute: HWND,
+    home_weather: HWND,
     pub volume: HWND,
+    pub home_volume: HWND,
+    home_buttons: [HWND; 4],
     pub seek: HWND,
     pub scratch: HWND,
     lyric_view: Option<crate::lyric_view::View>,
@@ -192,13 +203,35 @@ impl Controls {
             controls.mixer = button(w!("Mezclador de volumen…"), OPEN_MIXER)?;
             controls.activity = button(w!("En curso"), ACTIVITY)?;
             controls.volume_label = button(w!("Mezclador"), VOLUME_MIXER)?;
+            controls.music_mute = button(w!("Silenciar música"), MUSIC_MUTE)?;
+            controls.home_weather = button(w!("Configurar clima"), HOME_WEATHER)?;
             controls.volume = control(
                 TRACKBAR_CLASSW,
-                w!("Volumen del PC"),
+                w!("Volumen de la música"),
                 WS_TABSTOP | WINDOW_STYLE(TBS_NOTICKS),
                 VOLUME_CONTROL,
             )?;
             SetWindowSubclass(controls.volume, Some(volume_subclass), 1, 0).ok()?;
+            controls.home_volume = control(
+                TRACKBAR_CLASSW,
+                w!("Volumen general"),
+                WS_TABSTOP | WINDOW_STYLE(TBS_NOTICKS),
+                HOME_VOLUME,
+            )?;
+            SetWindowSubclass(controls.home_volume, Some(volume_subclass), 1, 0).ok()?;
+            SendMessageW(
+                controls.home_volume,
+                TBM_SETRANGE,
+                Some(WPARAM(1)),
+                Some(LPARAM(100 << 16)),
+            );
+            SendMessageW(controls.home_volume, TBM_SETPAGESIZE, None, Some(LPARAM(5)));
+            controls.home_buttons = [
+                button(w!("Silenciar"), HOME_MUTE)?,
+                button(w!("Silenciar mic."), HOME_MIC)?,
+                button(w!("Mezclador"), HOME_MIXER)?,
+                button(w!("Salida de audio"), HOME_OUTPUT)?,
+            ];
             controls.seek = control(
                 TRACKBAR_CLASSW,
                 w!("Posición de la canción"),
@@ -252,6 +285,28 @@ impl Controls {
                             "Herramientas: saltos de 10 s (Ctrl+←/→ en Música), Copias, temporizador y ajustes"
                         ),
                     ),
+                    (
+                        controls.volume,
+                        w!(
+                            "Volumen del reproductor activo. En navegadores afecta a la aplicación. Si no se identifica, usa Mezclador."
+                        ),
+                    ),
+                    (
+                        controls.home_buttons[2],
+                        w!("Volumen por aplicación, dentro de Nunvi"),
+                    ),
+                    (
+                        controls.home_buttons[3],
+                        w!("Elegir salida de audio en Windows"),
+                    ),
+                    (
+                        controls.music_mute,
+                        w!("Silenciar o activar solo el reproductor"),
+                    ),
+                    (
+                        controls.home_weather,
+                        w!("Revisar o cambiar la zona del clima"),
+                    ),
                     (controls.buttons[1], w!("Canción anterior")),
                     (controls.buttons[2], w!("Reproducir o pausar")),
                     (controls.buttons[3], w!("Canción siguiente")),
@@ -261,13 +316,14 @@ impl Controls {
                     ),
                     (
                         controls.activity,
-                        w!("En curso: ver pendientes y acciones del temporizador"),
+                        w!("Abrir la notificación reciente o la actividad en curso"),
                     ),
                 ],
             );
             for (id, name) in [
                 (SEEK_CONTROL as i32, "Posición de la canción"),
-                (VOLUME_CONTROL as i32, "Volumen del PC"),
+                (VOLUME_CONTROL as i32, "Volumen de la música"),
+                (HOME_VOLUME as i32, "Volumen general del PC"),
                 (108, "Letra sincronizada: anterior, actual y siguiente"),
             ] {
                 let _ = crate::dialog_theme::accessible_name(parent, id, name);
@@ -358,6 +414,17 @@ impl Controls {
                 SWP_NOACTIVATE | SWP_NOZORDER,
             );
         };
+        place(self.home_volume, px(40), 241, width - px(80), 30);
+        let button_width = (width - px(80) - px(24)) / 4;
+        for (i, button) in self.home_buttons.iter().enumerate() {
+            place(
+                *button,
+                px(40) + i as i32 * (button_width + px(8)),
+                282,
+                button_width,
+                50,
+            );
+        }
         place(self.buttons[0], width - px(60), 14, px(24), 28);
         place(self.source, width - px(92), 14, px(24), 28);
         place(self.quick, width - px(128), 14, px(28), 28);
@@ -371,12 +438,20 @@ impl Controls {
             let (x, y, w, h) = view.navigation_bounds();
             place(handle, px(x), y, px(w), h);
         }
-        place(self.activity, px(40), 307, width / 2 - px(124), 28);
+        place(self.activity, px(40), 299, width / 2 - px(124), 40);
         place(self.buttons[1], width / 2 - px(76), 305, px(32), 32);
         place(self.buttons[2], width / 2 - px(20), 301, px(40), 40);
         place(self.buttons[3], width / 2 + px(44), 305, px(32), 32);
         place(self.seek, px(75), 274, width - px(150), 20);
-        place(self.volume_label, width - px(216), 308, px(72), 26);
+        place(self.music_mute, width - px(214), 306, px(30), 30);
+        place(self.volume_label, width - px(180), 306, px(30), 30);
+        place(
+            self.home_weather,
+            width / 2 + px(14),
+            111,
+            width / 2 - px(54),
+            22,
+        );
         place(self.volume, width - px(140), 306, px(78), 30);
         place(self.scratch, px(226), 72, width - px(266), 180);
         if width < px(560) || height < px(348) {
@@ -437,7 +512,7 @@ impl Controls {
             next,
             full && fit && snapshot_track.is_some_and(|track| track.can_next),
         );
-        for handle in [self.volume_label, self.volume] {
+        for handle in [self.music_mute, self.volume_label, self.volume] {
             visibility(handle, full && fit);
         }
         visibility(
@@ -492,6 +567,28 @@ impl Controls {
                     }
                 }
                 let _ = EnableWindow(self.volume, snapshot.volume.is_some());
+                let _ = EnableWindow(self.music_mute, snapshot.muted.is_some());
+                set_caption(
+                    self.music_mute,
+                    if snapshot.muted == Some(true) {
+                        w!("Activar sonido de música")
+                    } else {
+                        w!("Silenciar música")
+                    },
+                );
+                let muted = snapshot.muted == Some(true);
+                if muted != !GetPropW(self.music_mute, w!("Nunvi.MusicMuted")).is_invalid() {
+                    if muted {
+                        let _ = SetPropW(
+                            self.music_mute,
+                            w!("Nunvi.MusicMuted"),
+                            Some(windows::Win32::Foundation::HANDLE(std::ptr::dangling_mut())),
+                        );
+                    } else {
+                        let _ = RemovePropW(self.music_mute, w!("Nunvi.MusicMuted"));
+                    }
+                    let _ = InvalidateRect(Some(self.music_mute), None, false);
+                }
                 if let Some(value) = snapshot.volume
                     && GetCapture() != self.volume
                     && self.volume_value() != value
@@ -570,6 +667,66 @@ impl Controls {
         }
     }
 
+    pub fn sync_weather(&self, city: Option<&str>) {
+        let caption = city.map_or_else(
+            || "Configurar clima".to_owned(),
+            |city| format!("{city} · Cambiar zona"),
+        );
+        let text: Vec<_> = caption.encode_utf16().chain(Some(0)).collect();
+        set_caption(self.home_weather, PCWSTR(text.as_ptr()));
+    }
+    pub fn home_volume_value(&self) -> u8 {
+        unsafe {
+            SendMessageW(self.home_volume, TRACKBAR_POSITION, None, None)
+                .0
+                .clamp(0, 100) as u8
+        }
+    }
+    pub fn sync_home(&self, data: &Snapshot, show: bool) {
+        unsafe {
+            for button in self.home_buttons {
+                visibility(button, show);
+            }
+            visibility(self.home_volume, show);
+            visibility(self.home_weather, show);
+            let _ = EnableWindow(self.home_volume, show && data.volume.is_some());
+            let _ = EnableWindow(self.home_buttons[0], show && data.muted.is_some());
+            let _ = EnableWindow(
+                self.home_buttons[1],
+                show && data.microphone_muted.is_some(),
+            );
+            set_caption(
+                self.home_buttons[0],
+                if data.muted == Some(true) {
+                    w!("Activar sonido")
+                } else {
+                    w!("Silenciar")
+                },
+            );
+            set_caption(
+                self.home_buttons[1],
+                if data.microphone_muted == Some(true) {
+                    w!("Activar mic.")
+                } else {
+                    w!("Silenciar mic.")
+                },
+            );
+            if GetCapture() != self.home_volume
+                && let Some(value) = data.volume
+            {
+                let current = SendMessageW(self.home_volume, TRACKBAR_POSITION, None, None).0;
+                if current != value as isize {
+                    SendMessageW(
+                        self.home_volume,
+                        TBM_SETPOS,
+                        Some(WPARAM(1)),
+                        Some(LPARAM(value as isize)),
+                    );
+                }
+            }
+        }
+    }
+
     pub fn volume_value(&self) -> u8 {
         unsafe {
             SendMessageW(self.volume, TRACKBAR_POSITION, None, None)
@@ -580,15 +737,31 @@ impl Controls {
 
     pub fn cancel_volume_drag(&self) {
         unsafe {
-            if GetCapture() == self.volume {
-                let _ = SendMessageW(self.volume, WM_CANCELMODE, None, None);
-                if GetCapture() == self.volume {
+            if [self.volume, self.home_volume].contains(&GetCapture()) {
+                let captured = GetCapture();
+                let _ = SendMessageW(captured, WM_CANCELMODE, None, None);
+                if GetCapture() == captured {
                     let _ = ReleaseCapture();
                 }
             }
         }
     }
 
+    pub fn focus_home(&self) {
+        if CAPTURE_ONLY.get() {
+            return;
+        }
+        unsafe {
+            let entry = [self.home_volume, self.home_weather, self.quick]
+                .into_iter()
+                .find(|handle| {
+                    IsWindowVisible(*handle).as_bool() && IsWindowEnabled(*handle).as_bool()
+                });
+            if let Some(entry) = entry {
+                let _ = SetFocus(Some(entry));
+            }
+        }
+    }
     pub fn focus_first(&self) {
         if CAPTURE_ONLY.get() {
             return;
@@ -608,6 +781,7 @@ impl Controls {
 
     pub fn is_button(&self, hwnd: HWND) -> bool {
         self.buttons.contains(&hwnd)
+            || self.home_buttons.contains(&hwnd)
             || self.source == hwnd
             || self.quick == hwnd
             || self.activity == hwnd
@@ -617,6 +791,8 @@ impl Controls {
             || self.system == hwnd
             || self.mixer == hwnd
             || self.volume_label == hwnd
+            || self.music_mute == hwnd
+            || self.home_weather == hwnd
     }
 
     pub fn sync_activity(&mut self, caption: Option<&str>, fit: bool) {
@@ -633,7 +809,7 @@ impl Controls {
         visibility(self.activity, show);
     }
 
-    pub(crate) fn handles(&self) -> [HWND; 16] {
+    pub(crate) fn handles(&self) -> [HWND; 23] {
         let [collapse, previous, play, next] = self.buttons;
         [
             collapse,
@@ -652,6 +828,13 @@ impl Controls {
             self.notices,
             self.system,
             self.mixer,
+            self.home_volume,
+            self.music_mute,
+            self.home_weather,
+            self.home_buttons[0],
+            self.home_buttons[1],
+            self.home_buttons[2],
+            self.home_buttons[3],
         ]
     }
 
@@ -1558,6 +1741,8 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                 NEXT => crate::draw::ControlKind::Next,
                 SOURCE_SELECT => crate::draw::ControlKind::Menu,
                 QUICK_CONTROLS => crate::draw::ControlKind::Surface,
+                MUSIC_MUTE => crate::draw::ControlKind::Speaker,
+                VOLUME_MIXER => crate::draw::ControlKind::Mixer,
                 COLLAPSE => match GetPropW(item.hwndItem, w!("Nunvi.Dock")).0 as usize {
                     1 => crate::draw::ControlKind::ChevronLeft,
                     2 => crate::draw::ControlKind::ChevronRight,
@@ -1570,7 +1755,7 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
             }
         };
         let quiet = matches!(item.CtlID, PREVIOUS | NEXT | SOURCE_SELECT | COLLAPSE)
-            || item.CtlID == VOLUME_MIXER
+            || matches!(item.CtlID, MUSIC_MUTE | HOME_WEATHER | VOLUME_MIXER)
             || item.CtlID == QUICK_CONTROLS
             || item.CtlID == crate::shelf_ui::SEARCH
             || item.CtlID == crate::shelf_ui::REMIND
@@ -1597,8 +1782,11 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
             })
             .or_else(|| Some(blend_color(BACK, hovered, hover_amount)))
         };
-        let fill = if tab {
-            let opacity = if selected {
+        let home_action = (HOME_MUTE..=HOME_OUTPUT).contains(&item.CtlID);
+        let fill = if tab || home_action {
+            let opacity = if home_action {
+                13.0 + 12.0 * hover_amount + 10.0 * press_amount
+            } else if selected {
                 32.0 + 12.0 * hover_amount + 8.0 * press_amount
             } else {
                 20.0 * hover_amount + 28.0 * press_amount
@@ -1641,7 +1829,11 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                 fill,
                 ink,
                 focused,
-                playing,
+                playing: if item.CtlID == MUSIC_MUTE {
+                    enabled && GetPropW(item.hwndItem, w!("Nunvi.MusicMuted")).is_invalid()
+                } else {
+                    playing
+                },
             },
         );
         if !smooth && let Some(fill) = fill {
@@ -1658,47 +1850,140 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
         }
         solid(dc, ink);
         match item.CtlID {
+            HOME_MUTE..=HOME_OUTPUT => {
+                let mut caption = [0u16; 80];
+                let len = GetWindowTextW(item.hwndItem, &mut caption).max(0) as usize;
+                let caption = String::from_utf16_lossy(&caption[..len]);
+                let muted = caption.starts_with("Activar");
+                let (title, state, kind) = match item.CtlID {
+                    HOME_MUTE => (
+                        "Sonido",
+                        if !enabled {
+                            "No disponible"
+                        } else if muted {
+                            "En silencio"
+                        } else {
+                            "Activo"
+                        },
+                        crate::draw::ControlKind::Speaker,
+                    ),
+                    HOME_MIC => (
+                        "Micrófono",
+                        if !enabled {
+                            "No disponible"
+                        } else if muted {
+                            "En silencio"
+                        } else {
+                            "Activo"
+                        },
+                        crate::draw::ControlKind::Microphone,
+                    ),
+                    HOME_MIXER => (
+                        "Mezclador",
+                        "Por aplicación",
+                        crate::draw::ControlKind::Mixer,
+                    ),
+                    _ => ("Salida", "Cambiar", crate::draw::ControlKind::Output),
+                };
+                let icon = RECT {
+                    left: rect.left + p(7),
+                    top: rect.top + p(14),
+                    right: rect.left + p(29),
+                    bottom: rect.top + p(36),
+                };
+                crate::draw::paint_control(
+                    dc,
+                    icon,
+                    crate::draw::ControlStyle {
+                        kind,
+                        fill: None,
+                        ink,
+                        focused: false,
+                        playing: enabled && !muted,
+                    },
+                );
+                let top = RECT {
+                    left: rect.left + p(34),
+                    top: rect.top + p(7),
+                    right: rect.right - p(5),
+                    bottom: rect.top + p(26),
+                };
+                let bottom = RECT {
+                    top: rect.top + p(26),
+                    bottom: rect.bottom - p(6),
+                    ..top
+                };
+                crate::draw::paint_text(dc, top, title, p(13), ink, false);
+                crate::draw::paint_text(
+                    dc,
+                    bottom,
+                    state,
+                    p(11),
+                    if enabled { 0xaeb0bb } else { ink },
+                    false,
+                );
+            }
             ACTIVITY => {
                 let mut caption = [0u16; 160];
                 let len = GetWindowTextW(item.hwndItem, &mut caption).max(0) as usize;
                 let caption = String::from_utf16_lossy(&caption[..len]);
-                let text = dynamicbar_native_preview::activity::text(&caption);
-                let activity_ink = if !enabled {
-                    ink
-                } else if caption.starts_with("Descanso") {
-                    0xa9d6c2
-                } else if caption.starts_with("Pomodoro") {
-                    0xe6c59d
+                if let Some(notice) = caption.strip_prefix("Notificación · ") {
+                    let (app, title) = notice.split_once(" · ").unwrap_or(("Notificación", notice));
+                    let mut top = rect;
+                    let icon = RECT {
+                        left: rect.left + p(7),
+                        top: rect.top + p(8),
+                        right: rect.left + p(31),
+                        bottom: rect.top + p(32),
+                    };
+                    crate::notification_ui::paint_preview_logo(dc, icon, app);
+                    top.left += p(38);
+                    top.right -= p(6);
+                    top.bottom = top.top + p(17);
+                    let mut bottom = top;
+                    bottom.top = top.bottom;
+                    bottom.bottom = rect.bottom - p(2);
+                    crate::draw::paint_text(dc, top, app, p(11), 0xaeb0bb, false);
+                    crate::draw::paint_text(dc, bottom, title, p(12), ink, false);
                 } else {
-                    ink
-                };
-                let mut edges = rect;
-                edges.left += p(5);
-                edges.right -= p(5);
-                let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
-                if font.0 != 0 {
-                    let _ = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
-                }
-                if !crate::draw::paint_text(dc, edges, &text, p(12), activity_ink, true) {
-                    let mut text: Vec<_> = text.encode_utf16().collect();
-                    let _ = SetTextColor(dc, rgb(activity_ink));
-                    let _ = SetBkMode(dc, TRANSPARENT);
-                    DrawTextW(
-                        dc,
-                        &mut text,
-                        &mut edges,
-                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-                    );
-                }
-                if caption.contains("recordatorio") && caption.contains(" · ") {
-                    solid(dc, 0xf5bc70);
-                    let _ = Ellipse(
-                        dc,
-                        rect.right - p(9),
-                        rect.top + p(4),
-                        rect.right - p(5),
-                        rect.top + p(8),
-                    );
+                    let text = dynamicbar_native_preview::activity::text(&caption);
+                    let activity_ink = if !enabled {
+                        ink
+                    } else if caption.starts_with("Descanso") {
+                        0xa9d6c2
+                    } else if caption.starts_with("Pomodoro") {
+                        0xe6c59d
+                    } else {
+                        ink
+                    };
+                    let mut edges = rect;
+                    edges.left += p(5);
+                    edges.right -= p(5);
+                    let font = SendMessageW(item.hwndItem, WM_GETFONT, None, None);
+                    if font.0 != 0 {
+                        let _ = SelectObject(dc, HGDIOBJ(font.0 as *mut _));
+                    }
+                    if !crate::draw::paint_text(dc, edges, &text, p(12), activity_ink, true) {
+                        let mut text: Vec<_> = text.encode_utf16().collect();
+                        let _ = SetTextColor(dc, rgb(activity_ink));
+                        let _ = SetBkMode(dc, TRANSPARENT);
+                        DrawTextW(
+                            dc,
+                            &mut text,
+                            &mut edges,
+                            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                        );
+                    }
+                    if caption.contains("recordatorio") && caption.contains(" · ") {
+                        solid(dc, 0xf5bc70);
+                        let _ = Ellipse(
+                            dc,
+                            rect.right - p(9),
+                            rect.top + p(4),
+                            rect.right - p(5),
+                            rect.top + p(8),
+                        );
+                    }
                 }
             }
             crate::shelf_ui::SEARCH if !smooth => {
@@ -1717,7 +2002,7 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
             | OPEN_NOTICES
             | OPEN_SYSTEM
             | OPEN_MIXER
-            | VOLUME_MIXER
+            | HOME_WEATHER
             | 1100..=1120
             | QUICK_CONTROLS
             | crate::shelf_ui::SECTION_SHELF
@@ -1756,7 +2041,11 @@ fn draw_button_contents(item: &DRAWITEMSTRUCT, playing: bool) -> LRESULT {
                     &String::from_utf16_lossy(
                         &label[..if item.CtlID == QUICK_CONTROLS { 1 } else { len }],
                     ),
-                    p(if item.CtlID == QUICK_CONTROLS { 13 } else { 14 }),
+                    p(if matches!(item.CtlID, QUICK_CONTROLS | HOME_WEATHER) {
+                        13
+                    } else {
+                        14
+                    }),
                     ink,
                     true,
                 ) {
@@ -1984,7 +2273,7 @@ pub fn draw_slider_on(item: &NMCUSTOMDRAW, background: Option<u32>) -> LRESULT {
 }
 
 pub fn is_slider(id: usize) -> bool {
-    id == VOLUME_CONTROL as usize || id == SEEK_CONTROL as usize
+    id == HOME_VOLUME as usize || id == VOLUME_CONTROL as usize || id == SEEK_CONTROL as usize
 }
 
 fn solid(dc: HDC, color: u32) {
@@ -2142,7 +2431,7 @@ pub fn check_seek() -> Result<()> {
             crate::dialog_theme::check_accessible_name(
                 parent,
                 VOLUME_CONTROL as i32,
-                "Volumen del PC",
+                "Volumen de la música",
             )?;
             crate::dialog_theme::check_accessible_name(
                 parent,

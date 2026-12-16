@@ -2,12 +2,23 @@
 
 Nunvi, antes DynamicBar: barra nativa para Windows, escrita en Rust y publicada bajo **GPL-3.0-only**. Copyright (C) 2026 [Marcos0o0](https://github.com/Marcos0o0). Puedes usar, modificar y distribuir la app bajo los términos de [GPLv3](LICENSE). Se proporciona sin garantía.
 
-Beta **0.4.24** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+Beta **0.4.25** para Windows x64 con música y letra sincronizada, temporizador/Pomodoro, Guardados, recordatorios, Copias automáticas con opción de desactivar y controles del equipo. El nombre visible y el acceso de Inicio son Nunvi; los nombres internos de instalación, perfil, ejecutable y canal permanecen estables para actualizar sin perder datos. El repositorio conserva su URL anterior. Los ZIP anteriores se conservan; las entregas publicadas se instalan desde el canal privado de actualizaciones.
+
+La beta **0.4.25** del canal privado agrupa:
+
+- **Inicio:** hora, clima, CPU/RAM, volumen general, silencio, micrófono y accesos al mezclador y a la salida de audio. La zona bajo el clima permite cambiarla directamente.
+- **Música:** sin reloj/clima duplicados; volumen y silencio del reproductor, con acceso separado al mezclador. Si Windows no identifica la aplicación, el control queda desactivado. En navegadores puede afectar a otras pestañas de la misma app.
+- **Respuesta del sonido:** los cambios rápidos conservan la última intención mientras Core Audio confirma, sin repetir el mismo silencio ni devolver temporalmente el deslizador a un valor antiguo. Los cambios de dispositivo descartan destinos anteriores.
+- **Notificaciones:** avisos breves con logo o campana dentro de Música, sin cambiar de sección ni pausa de 30 s entre avisos de la misma app. Se mantienen privacidad y concentración.
+- **Copias y Notificaciones:** filtros visibles y Ver todo para recuperar resultados sin borrar contenido, cambiar privacidad ni marcar avisos leídos. Los textos informativos vacíos se omiten con Tab y las búsquedas sin cambios conservan la selección.
+- **Navegación:** Esc vuelve del mezclador a su origen; otro Esc repliega. Los atajos de canción no actúan dentro del mezclador y el foco vuelve a los controles de la sección. Los controles rápidos muestran iconos y estado.
+
+La guía F1 está actualizada. La prueba manual con reproductores, dispositivos y notificaciones reales sigue pendiente; las comprobaciones automatizadas usan datos sintéticos.
 
 0.4.24 corrige el centrado de la hora y el clima cuando aparece la campana. En los tamaños pequeños se reserva espacio para el indicador sin cambiar el tamaño de letras ni iconos. Conserva las novedades de 0.4.23.
 
 
-Novedades de la beta 0.4.23: **Inicio** reemplaza a Equipo y reúne reloj, clima y CPU/RAM del sistema. La apertura general elige Música si está reproduciendo e Inicio si está en pausa o no hay sesión; las secciones elegidas manualmente se conservan mientras se usan. El reloj compacto y el pie de Música permiten abrir Inicio sin cerrar el reproductor. La portada abre Música. Los avisos tienen un pulso finito dentro del contorno, respetando Reducir movimiento y concentración; Guardados se conserva.
+Novedades de la beta 0.4.23: **Inicio** reemplaza a Equipo y reúne reloj, clima y CPU/RAM del sistema. La apertura general elige Música si está reproduciendo e Inicio si está en pausa o no hay sesión; las secciones elegidas manualmente se conservan mientras se usan. El reloj compacto permite abrir Inicio sin cerrar el reproductor. La portada abre Música. Los avisos tienen un pulso finito dentro del contorno, respetando Reducir movimiento y concentración; Guardados se conserva.
 
 Ajustes/Apariencia ofrece nueve tamaños por pasos, una silueta que previsualiza el ancho y las esquinas, y Tamaño normal para restablecer solo esa elección. Guardar aplica y Cancelar conserva el estado anterior. Los tamaños nuevos amplían la barra y los paneles sin agrandar letras ni iconos.
 
@@ -23,7 +34,7 @@ La vista abierta muestra anterior, actual y siguiente; la barra cerrada conserva
 
 ## Mezclador de aplicaciones
 
-La beta de prueba 0.4.1 añade un mezclador en **Equipo → Mezclador de volumen**, en el botón **Volumen** de Música y en **Ajustes → Controles**. No forma parte de la beta 0.4.0 del canal privado.
+El mezclador se abre dentro de Nunvi desde **Inicio → Mezclador**, desde Música y desde **Ajustes → Controles**.
 
 Permite cambiar volumen general, ajustar y silenciar cada aplicación con sesión de audio en la salida predeterminada de Windows. Las sesiones de una misma aplicación se agrupan: si tienen niveles distintos se muestra el mayor; mover el control iguala esas sesiones y silenciar conserva sus niveles. Los navegadores pueden compartir audio entre pestañas. La lista se desplaza con rueda, barra o teclado.
 

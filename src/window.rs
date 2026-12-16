@@ -277,6 +277,7 @@ struct App {
     notices_panel: Option<crate::notification_ui::Embedded>,
     mixer_panel: Option<crate::mixer_ui::Embedded>,
     mixer_active: bool,
+    mixer_return_focus: Option<HWND>,
     sampler: crate::performance::Sampler,
     system_sample: Option<crate::performance::Sample>,
     system_timer: bool,
@@ -314,6 +315,11 @@ struct App {
     worker: Option<Worker>,
     data: Snapshot,
     volume_gesture: VolumeGesture,
+    music_audio: Option<crate::mixer_audio::Worker>,
+    music_audio_state: crate::mixer_audio::MusicState,
+    music_gesture: Option<(String, dynamicbar_native_preview::mixer::Target)>,
+    demo_music_volume: u8,
+    demo_music_muted: bool,
     wheel: dynamicbar_native_preview::volume::Wheel,
     volume_hud: bool,
     seek_gesture: Option<dynamicbar_native_preview::seek::SeekTarget>,
@@ -435,6 +441,7 @@ impl App {
             notices_panel: None,
             mixer_panel: None,
             mixer_active: false,
+            mixer_return_focus: None,
             sampler: Default::default(),
             system_sample: None,
             system_timer: false,
@@ -476,6 +483,11 @@ impl App {
                 Snapshot::default()
             },
             volume_gesture: VolumeGesture::default(),
+            music_audio: None,
+            music_audio_state: Default::default(),
+            music_gesture: None,
+            demo_music_volume: 38,
+            demo_music_muted: false,
             wheel: Default::default(),
             volume_hud: false,
             seek_gesture: None,
@@ -536,6 +548,7 @@ impl App {
     fn select_view(&mut self, view: View) {
         self.automatic_view = false;
         self.mixer_active = false;
+        self.mixer_return_focus = None;
         if let Some(panel) = &self.mixer_panel {
             panel.show(false);
         }
@@ -613,20 +626,19 @@ impl App {
         self.open(animate);
     }
     fn activity_caption(&self) -> Option<String> {
+        if self.view == View::Music
+            && !self.mixer_active
+            && let (_, Some((app, title)), _) = crate::notification_ui::summary()
+        {
+            return Some(format!("Notificación · {app} · {title}"));
+        }
         dynamicbar_native_preview::activity::caption(
             self.countdown,
             self.reminder_count,
             dynamicbar_native_preview::reminders::unix_now(),
         )
-        .or_else(|| {
-            let weather = self
-                .weather
-                .displayed()
-                .map(|reading| format!(" · {}", reading.label()))
-                .unwrap_or_default();
-            Some(format!("Inicio · {}{weather}", self.clock))
-        })
     }
+
     fn notice_motion(&self) -> Option<f32> {
         if self.reduce_motion
             || self.preferences.concentration
@@ -642,13 +654,46 @@ impl App {
         })
     }
 
+    fn close_mixer(&mut self) -> bool {
+        if !self.mixer_active {
+            return false;
+        }
+        let origin = self.mixer_return_focus.take();
+        self.select_view(self.view);
+        if self.interactive
+            && !self.fullscreen_hidden
+            && unsafe { GetForegroundWindow() } == self.hwnd
+        {
+            if let Some(origin) = origin.filter(|origin| unsafe {
+                IsChild(self.hwnd, *origin).as_bool()
+                    && IsWindowVisible(*origin).as_bool()
+                    && IsWindowEnabled(*origin).as_bool()
+            }) {
+                let _ = unsafe { SetFocus(Some(origin)) };
+            } else {
+                self.focus_view();
+            }
+        }
+        true
+    }
     fn open_mixer(&mut self) -> Result<()> {
-        if self.view != View::Music {
+        if self.mixer_active {
+            self.focus_view();
+            return Ok(());
+        }
+        if !matches!(self.view, View::Music | View::System) {
             self.select_view(View::Music);
         }
+        self.music_audio = None;
+        self.music_audio_state = Default::default();
+        self.music_gesture = None;
         if self.mixer_panel.is_none() {
             self.mixer_panel = Some(crate::mixer_ui::embedded(self.hwnd, self.demo)?);
         }
+        self.mixer_return_focus = unsafe {
+            let focus = GetFocus();
+            IsChild(self.hwnd, focus).as_bool().then_some(focus)
+        };
         self.mixer_active = true;
         self.transition_panel = None;
         self.layout = None;
@@ -663,7 +708,8 @@ impl App {
     }
 
     fn schedule_system(&mut self) {
-        let needed = self.view == View::System && self.full && !self.fullscreen_hidden;
+        let needed =
+            self.view == View::System && !self.mixer_active && self.full && !self.fullscreen_hidden;
         if needed && !self.system_timer {
             self.sampler = Default::default();
             self.system_sample = self.sampler.sample().ok();
@@ -675,13 +721,16 @@ impl App {
     }
 
     fn focus_view(&self) {
+        if !self.interactive
+            || self.fullscreen_hidden
+            || unsafe { GetForegroundWindow() } != self.hwnd
+        {
+            return;
+        }
         if self.mixer_active
             && let Some(panel) = &self.mixer_panel
         {
             panel.focus_first();
-            return;
-        }
-        if !self.interactive {
             return;
         }
         match self.view {
@@ -697,11 +746,8 @@ impl App {
                 }
             }
             View::Music => self.controls.focus_first(),
-            View::Time | View::System => unsafe {
-                if let Ok(button) = GetDlgItem(Some(self.hwnd), self.view.command() as i32) {
-                    let _ = SetFocus(Some(button));
-                }
-            },
+            View::System => self.controls.focus_home(),
+            View::Time => self.time_panel.focus_entry(),
         }
     }
 
@@ -774,6 +820,7 @@ impl App {
             .set_corner_rounding(self.preferences.corner_rounding);
         self.renderer
             .set_notice_logo(crate::notification_ui::preview_logo());
+        self.renderer.set_music_volume(self.music_snapshot().volume);
         self.renderer.set_mixer(self.mixer_active);
         let dock = self.current_dock();
         self.renderer.set_dock(dock);
@@ -782,6 +829,7 @@ impl App {
         let expanded = self.expanded_size();
         let width = scale(expanded.0, dpi);
         let height = scale(expanded.1, dpi);
+        let music_data = self.music_snapshot();
         let lyric = crate::lyric_view::Content::from_snapshot(
             &self.data,
             self.lyrics.as_deref(),
@@ -794,13 +842,16 @@ impl App {
         controls::capture_controls(|| {
             self.controls.layout(width, height, dpi);
             self.controls.sync(
-                &self.data,
+                &music_data,
                 true,
                 true,
                 self.view != View::Music || self.mixer_active,
                 Some(lyric),
                 false,
             );
+            self.controls
+                .sync_home(&self.data, self.view == View::System && !self.mixer_active);
+            self.controls.sync_weather(self.weather.city());
             self.controls.select_view(self.view);
             self.shelf.layout(width, dpi);
             self.shelf
@@ -994,6 +1045,7 @@ impl App {
             .set_corner_rounding(self.preferences.corner_rounding);
         self.renderer
             .set_notice_logo(crate::notification_ui::preview_logo());
+        self.renderer.set_music_volume(self.music_snapshot().volume);
         self.renderer.set_mixer(self.mixer_active);
         self.renderer.set_glow_phase(self.glow_motion.seconds());
         self.renderer.set_accent(self.preferences.accent);
@@ -1005,7 +1057,7 @@ impl App {
             !unsafe { IsWindowEnabled(self.hwnd) }.as_bool()
                 || self.fullscreen_hidden
                 || self.preferences.concentration
-                || self.target == 1.0
+                || self.target == 1.0 && (self.view != View::Music || self.mixer_active)
                 || self.volume_hud
                 || self.reminder_alert.is_some()
                 || self.countdown_notice.is_some(),
@@ -1311,6 +1363,7 @@ impl App {
             if new_geometry || self.shelf.needs_layout() {
                 self.shelf.layout(bounds.width, dpi);
             }
+            let music_data = self.music_snapshot();
             let lyric_panel = crate::lyric_view::Content::from_snapshot(
                 &self.data,
                 self.lyrics.as_deref(),
@@ -1320,7 +1373,7 @@ impl App {
                 self.lyric_status,
             );
             self.controls.sync(
-                &self.data,
+                &music_data,
                 full,
                 bounds.width >= px(560) && bounds.height >= px(348),
                 self.view != View::Music || self.mixer_active,
@@ -1351,6 +1404,7 @@ impl App {
                 bounds.width >= px(560) && bounds.height >= px(348),
                 self.view == View::Shelf,
             );
+            self.controls.sync_weather(self.weather.city());
             self.controls.select_view(self.view);
             self.shelf.select_view(self.view);
             if new_geometry {
@@ -1454,9 +1508,14 @@ impl App {
             notice_count,
             !full && (notice_count > 0 || dock != Dock::Top),
         );
+        self.controls.sync_home(
+            &self.data,
+            full && self.view == View::System && !self.mixer_active,
+        );
         self.full = full;
         self.layout = Some((bounds, dpi));
         self.schedule_system();
+        self.schedule_music_audio();
         let animate = self.preferences.animate_glow(
             self.frame_at.is_some(),
             self.data.track.as_ref().is_some_and(|track| track.playing),
@@ -1674,6 +1733,9 @@ impl App {
             self.pointer_inside = false;
             self.focus_when_open = false;
             self.clear_volume_hud();
+            self.music_audio = None;
+            self.music_audio_state = Default::default();
+            self.music_gesture = None;
             self.controls.cancel_volume_drag();
             self.volume_gesture.end();
             self.seek_gesture = None;
@@ -2471,16 +2533,113 @@ impl App {
         self.repaint();
     }
 
+    fn music_target(&self) -> Option<dynamicbar_native_preview::mixer::Target> {
+        let source = &self.data.track.as_ref()?.source_id;
+        let group = dynamicbar_native_preview::mixer::music_group(
+            source,
+            &self.music_audio_state.snapshot.sessions,
+        )?;
+        Some(dynamicbar_native_preview::mixer::Target {
+            generation: self.music_audio_state.snapshot.generation,
+            ids: group.ids,
+        })
+    }
+    fn music_snapshot(&self) -> Snapshot {
+        let mut data = self.data.clone();
+        let group = self.data.track.as_ref().and_then(|track| {
+            dynamicbar_native_preview::mixer::music_group(
+                &track.source_id,
+                &self.music_audio_state.snapshot.sessions,
+            )
+        });
+        data.volume = if self.demo {
+            Some(self.demo_music_volume)
+        } else {
+            group.as_ref().map(|g| g.volume)
+        };
+        data.muted = if self.demo {
+            Some(self.demo_music_muted)
+        } else {
+            group.map(|g| g.muted)
+        };
+        data.audio_error = false;
+        data
+    }
+    fn schedule_music_audio(&mut self) {
+        let needed = self.full
+            && self.view == View::Music
+            && !self.mixer_active
+            && !self.fullscreen_hidden
+            && !self.demo;
+        if needed && self.music_audio.is_none() {
+            self.music_audio_state = Default::default();
+            self.music_audio = crate::mixer_audio::Worker::new(self.hwnd).ok();
+        } else if !needed && self.music_audio.is_some() {
+            self.music_audio = None;
+            self.music_audio_state = Default::default();
+            self.music_gesture = None;
+            self.controls.cancel_volume_drag();
+        }
+    }
     fn volume_changed(&mut self) {
+        let value = self.controls.volume_value();
+        if self.demo {
+            self.demo_music_volume = value;
+            self.repaint();
+            return;
+        }
+        let Some(current) = self.music_target() else {
+            return;
+        };
+        if let Some((source, target)) = &self.music_gesture
+            && (self
+                .data
+                .track
+                .as_ref()
+                .is_none_or(|t| t.source_id != *source)
+                || target != &current)
+        {
+            return;
+        }
+        self.change_music_audio(current, crate::mixer_audio::Change::Volume(value));
+    }
+    fn change_music_audio(
+        &mut self,
+        target: dynamicbar_native_preview::mixer::Target,
+        change: crate::mixer_audio::Change,
+    ) {
+        if let Some(worker) = &self.music_audio
+            && let Some(serial) = self.music_audio_state.queue(&target, &change)
+        {
+            worker.change(serial, target, change);
+            self.repaint();
+        }
+    }
+
+    fn toggle_music_mute(&mut self) {
+        let Some(muted) = self.music_snapshot().muted else {
+            return;
+        };
+        if self.demo {
+            self.demo_music_muted = !muted;
+            self.repaint();
+            return;
+        }
+        if let Some(target) = self.music_target() {
+            self.change_music_audio(target, crate::mixer_audio::Change::Mute(!muted));
+        }
+    }
+
+    fn home_volume_changed(&mut self) {
         if self.data.volume.is_some()
             && let Some(generation) = self
                 .volume_gesture
                 .for_endpoint(self.data.volume_generation)
         {
-            let value = self.controls.volume_value();
+            let value = self.controls.home_volume_value();
             if let Some(worker) = &self.worker {
                 worker.volume(generation, value);
-            } else if self.data.volume != Some(value) {
+            } else {
                 self.data.volume = Some(value);
                 self.repaint();
             }
@@ -2692,6 +2851,7 @@ impl App {
     }
 
     fn close(&mut self) {
+        self.music_audio = None;
         self.edge_hint.take();
         if let Some(panel) = &self.mixer_panel {
             panel.show(false);
@@ -4870,6 +5030,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 if let Some(app) = slot.borrow_mut().as_mut() {
                     app.interacting();
                     app.select_view(view);
+                    if l.0 == 0 {
+                        app.focus_view();
+                    }
                 }
             });
             return LRESULT(0);
@@ -4883,6 +5046,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         if unsafe { IsWindowEnabled(hwnd) }.as_bool() {
             let _ = crate::help::show(hwnd);
         }
+        return LRESULT(0);
+    }
+    if message == crate::mixer_audio::UPDATED {
+        APP.with(|slot| {
+            if let Some(app) = slot.borrow_mut().as_mut()
+                && let Some(worker) = &app.music_audio
+                && app.music_audio_state.update(worker.take())
+            {
+                app.repaint();
+            }
+        });
         return LRESULT(0);
     }
     if message == crate::notification_provider::MESSAGE {
@@ -5095,13 +5269,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             }
         });
     }
-    let pc_choice = if clicked && command == controls::QUICK_CONTROLS && l.0 == -1 {
+    let pc_choice = if clicked && command == controls::HOME_OUTPUT {
+        (PC_OUTPUT, 0, None, None)
+    } else if clicked && command == controls::QUICK_CONTROLS && l.0 == -1 {
         pc_menu(hwnd)
     } else {
         (0, 0, None, None)
     };
     if clicked
-        && matches!(command, controls::OPEN_MIXER | controls::VOLUME_MIXER)
+        && matches!(
+            command,
+            controls::OPEN_MIXER | controls::VOLUME_MIXER | controls::HOME_MIXER
+        )
         && unsafe { IsWindowEnabled(hwnd) }.as_bool()
     {
         let result = APP.with(|slot| slot.borrow_mut().as_mut().map_or(Ok(()), App::open_mixer));
@@ -5130,8 +5309,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     if clicked && command == crate::mixer_ui::BACK {
         APP.with(|slot| {
             if let Some(app) = slot.borrow_mut().as_mut() {
-                app.select_view(View::Music);
-                app.focus_view();
+                app.close_mixer();
             }
         });
         return LRESULT(0);
@@ -5211,7 +5389,32 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     {
         countdown_menu(hwnd, None);
     }
+    if clicked && command == controls::HOME_WEATHER && unsafe { IsWindowEnabled(hwnd) }.as_bool() {
+        let directory = APP.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .filter(|app| !app.demo && app.interactive)
+                .map(|app| app.preferences_directory.clone())
+        });
+        if let Some(directory) = directory
+            && crate::weather_provider::configure(hwnd, &directory).is_err()
+        {
+            unsafe {
+                MessageBoxW(
+                    Some(hwnd),
+                    w!("No se pudo abrir el clima. Inténtalo desde Ajustes."),
+                    w!("Nunvi"),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+        }
+        return LRESULT(0);
+    }
     if clicked && command == controls::ACTIVITY && unsafe { IsWindowEnabled(hwnd) }.as_bool() {
+        if crate::notification_ui::summary().1.is_some() {
+            let _ = unsafe { PostMessageW(Some(hwnd), NOTICES_OPEN, WPARAM(0), LPARAM(0)) };
+            return LRESULT(0);
+        }
         let timer = APP.with(|slot| {
             slot.borrow().as_ref().map(|app| {
                 (
@@ -5569,7 +5772,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             WM_LBUTTONUP if !app.pinned => {
                 let (unread,preview,_)=crate::notification_ui::summary();
                 let notice_hit=app.layout.is_some_and(|(b,dpi)| dynamicbar_native_preview::notifications::badge_hit(b.width,b.height,dpi,app.current_dock()!=Dock::Top,(l.0&0xffff)as i32,((l.0>>16)&0xffff)as i32));
-                if preview.is_some() || (unread>0 || app.current_dock()!=Dock::Top) && notice_hit {
+                if !app.full && (preview.is_some() || (unread>0 || app.current_dock()!=Dock::Top) && notice_hit) {
                     let _=unsafe{PostMessageW(Some(hwnd),NOTICES_OPEN,WPARAM(0),LPARAM(0))};
                     return true;
                 }
@@ -5604,11 +5807,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             SEEK_CANCEL if l.0 == app.controls.seek.0 as isize => { app.seek_gesture = None; }
             WM_HSCROLL if l.0 == app.controls.volume.0 as isize => app.volume_changed(),
             VOLUME_BEGIN if l.0 == app.controls.volume.0 as isize => {
-                app.volume_gesture.begin(app.data.volume_generation);
+                app.music_gesture = app.music_target().and_then(|target| app.data.track.as_ref().map(|t| (t.source_id.clone(), target)));
             }
-            VOLUME_END if l.0 == app.controls.volume.0 as isize => app.volume_gesture.end(),
+            VOLUME_END if l.0 == app.controls.volume.0 as isize => { app.music_gesture = None; },
+            WM_HSCROLL if l.0 == app.controls.home_volume.0 as isize => app.home_volume_changed(),
+            VOLUME_BEGIN if l.0 == app.controls.home_volume.0 as isize => app.volume_gesture.begin(app.data.volume_generation),
+            VOLUME_END if l.0 == app.controls.home_volume.0 as isize => app.volume_gesture.end(),
             WM_COMMAND if (w.0 >> 16) & 0xffff == BN_CLICKED as usize => {
                 match (w.0 & 0xffff) as u32 {
+                    controls::MUSIC_MUTE => app.toggle_music_mute(),
+                    controls::HOME_MUTE => { if let Some(muted) = app.data.muted { app.set_mute(app.data.volume_generation, !muted); } }
+                    controls::HOME_MIC => { if let Some(muted) = app.data.microphone_muted {
+                        if let Some(worker) = &app.worker { worker.set_microphone(app.data.volume_generation, !muted); }
+                        else { app.data.demo_set_microphone(app.data.volume_generation, !muted); }
+                        app.repaint();
+                    } }
+
                     shelf_ui::REMIND => {
                         if let Some((choice, item)) = reminder_choice {
                             if !reminder_action_current(choice, &item, &app.shelf.selected(), app.shelf.is_editing()) {
@@ -5864,7 +6078,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             },
             WM_TIMER => match w.0 {
                 SYSTEM_TIMER => {
-                    if app.view==View::System && app.full && !app.fullscreen_hidden {app.system_sample=app.sampler.sample().ok();app.repaint();} else {app.schedule_system();}
+                    if app.view==View::System && !app.mixer_active && app.full && !app.fullscreen_hidden {app.system_sample=app.sampler.sample().ok();app.repaint();} else {app.schedule_system();}
                 }
                 POINTER_TIMER => {
                     if app.pinned || app.target==0.0 {let _=unsafe{KillTimer(Some(hwnd),POINTER_TIMER)};}
@@ -6145,6 +6359,7 @@ fn keyboard(msg: &MSG, hwnd: HWND) -> bool {
         }
         if app.full
             && app.view == View::Music
+            && !app.mixer_active
             && [0x25, 0x27].contains(&key)
             && !controls::is_field(msg.hwnd)
             && control
@@ -6183,6 +6398,9 @@ fn keyboard(msg: &MSG, hwnd: HWND) -> bool {
             }
         }
         if key == VK_ESCAPE.0 && plain {
+            if app.full && app.close_mixer() {
+                return true;
+            }
             let cleared = match app.view {
                 View::Copies if app.full => app
                     .copies_panel
@@ -6867,6 +7085,74 @@ fn check_ui_refinement(app: &mut App, folder: Option<&std::path::Path>) -> Resul
     app.reduce_motion = false;
     app.compact_resize.retarget((280.0, 40.0), false);
     app.data = Snapshot::demo();
+    assert!(app.demo);
+    let master = app.data.volume;
+    app.controls.layout(584, 352, 96);
+    unsafe {
+        SendMessageW(
+            app.controls.volume,
+            windows::Win32::UI::Controls::TBM_SETPOS,
+            None,
+            Some(LPARAM(32)),
+        );
+    }
+    app.volume_changed();
+    assert_eq!(
+        app.data.volume, master,
+        "Music volume must leave PC master volume untouched"
+    );
+    assert_eq!(app.music_snapshot().volume, Some(32));
+    let master_muted = app.data.muted;
+    app.toggle_music_mute();
+    assert_eq!(app.music_snapshot().muted, Some(true));
+    assert_eq!(
+        app.data.muted, master_muted,
+        "Muting music must not silence the PC"
+    );
+    assert_eq!(
+        app.music_snapshot().volume,
+        Some(32),
+        "Mute must preserve the app level"
+    );
+    app.toggle_music_mute();
+    assert_eq!(app.music_snapshot().muted, Some(false));
+    unsafe {
+        SendMessageW(
+            app.controls.home_volume,
+            windows::Win32::UI::Controls::TBM_SETPOS,
+            None,
+            Some(LPARAM(67)),
+        );
+    }
+    app.home_volume_changed();
+    assert_eq!(app.data.volume, Some(67));
+    assert_eq!(
+        app.music_snapshot().volume,
+        Some(32),
+        "Home master must not change the app session level"
+    );
+    app.data.volume = master;
+    app.demo_music_volume = 38;
+    app.motion.snap(1.0);
+    app.target = 1.0;
+    crate::notification_ui::check_music_previews(|id| {
+        app.render()?;
+        assert_eq!(
+            app.view,
+            View::Music,
+            "A notice must not change the selected panel"
+        );
+        if id > 0 {
+            assert!(
+                app.activity_caption()
+                    .unwrap()
+                    .ends_with(&format!("Mensaje {id}"))
+            );
+        }
+        Ok(())
+    })?;
+    app.motion.snap(0.0);
+    app.target = 0.0;
     app.render()?;
     let track = app.data.track.take();
     app.render()?;
@@ -6937,6 +7223,32 @@ fn check_ui_refinement(app: &mut App, folder: Option<&std::path::Path>) -> Resul
             .unwrap()
             .save_bmp(&folder.join("mixer-integrated.bmp"))?;
     }
+    for origin in [View::Music, View::System] {
+        app.select_view(origin);
+        app.open_mixer()?;
+        app.render()?;
+        let target = app.target;
+        assert!(
+            app.close_mixer(),
+            "Back/Esc must dismiss the embedded mixer first"
+        );
+        assert_eq!(
+            app.view, origin,
+            "The mixer must return to its source panel"
+        );
+        assert!(
+            app.full && app.target == target,
+            "Returning must keep the bar expanded"
+        );
+        assert!(
+            !app.close_mixer(),
+            "A second Esc must reach the normal bar handler"
+        );
+        check_no_test_focus(app.hwnd);
+    }
+    app.select_view(View::Music);
+    app.open_mixer()?;
+    app.render()?;
     app.set_suppressed(true);
     assert_eq!(
         unsafe { GetWindowLongPtrW(app.mixer_panel.as_ref().unwrap().hwnd(), GWL_STYLE) } as u32
@@ -7030,7 +7342,7 @@ fn check_ui_refinement(app: &mut App, folder: Option<&std::path::Path>) -> Resul
     assert_eq!(app.view, View::Copies);
     app.clock();
     assert!(!app.clock.is_empty());
-    assert!(app.activity_caption().unwrap().starts_with("Inicio · "));
+    assert!(app.activity_caption().is_none());
     app.select_view(View::Music);
     app.motion.snap(0.0);
     app.target = 0.0;
